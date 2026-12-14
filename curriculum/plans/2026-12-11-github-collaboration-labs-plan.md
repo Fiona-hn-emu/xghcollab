@@ -5645,9 +5645,22 @@ Tasks:
    > most restrictive wins**. A looser ruleset can never relax a stricter one.
    Lab 05 step 5 already showed this. Now it costs you an incident.
 2. **Use the mechanism that actually works — the bypass list.** The `main`
-   ruleset has a bypass list. Add the teammate to it exactly as Lab 05 did —
-   `actor_type: "User"`, `bypass_mode: "pull_request"` — so the bypass is a
-   recorded merge rather than a direct push. Ship the hotfix.
+   ruleset's bypass list already contains `$TEACHME` from Lab 05 — check it
+   with `gh api repos/$REPO_SLUG/rulesets/<id> --jq '.bypass_actors'`.
+   Create the branch `hotfix/42-tax-rounding` off `main`, commit the fix on
+   it, push it and open the pull request against `main`. Title it
+   `[Lab 09] Round the tax rate correctly` — the `pr-title` check on `main`
+   rejects anything else.
+   Because you cannot approve your own pull request, and the `main` ruleset
+   wants one approving review, the hotfix is merged **as the teammate**, who
+   is a bypass actor:
+   ```bash
+   GH_TOKEN="$(gh auth token --user "$TEACHME")" \
+     gh pr merge <n> --repo "$REPO_SLUG" --merge --admin
+   ```
+   `--admin` never reaches the server: it only tells the CLI not to refuse
+   locally on a blocked pull request. The server decides, and it decides
+   because the token belongs to a bypass actor.
    **Every bypass is recorded** — find yours in the audit trail in Lab 12. That
    record is the difference between "we shipped fast" and "we shipped fast, and
    anyone can prove exactly who authorised it".
@@ -5656,10 +5669,18 @@ Tasks:
    hotfix branch, deploy it, and let `main` catch up later. Implement this path
    and compare it to step 2. Which would your team prefer, and what does each
    cost?
+   **Cut the release before you merge, not after.** Lab 05 turned on
+   delete-head-branches-on-merge, so the moment the hotfix pull request merges,
+   `hotfix/42-tax-rounding` is gone and there is nothing left to tag. The lab
+   asks for *both* paths — the bypass merge from step 2 **and** the release cut
+   from the hotfix branch — because the audit trail in Lab 12 can only show a
+   bypass if the merge actually happened.
 4. **Reconcile.** The sprint branch now lacks the fix. Open a PR `main` → your
    sprint branch (or cherry-pick) and land it *after* the sprint work is done.
    Explain why cherry-picking during an active sprint causes conflicts, and
-   what the ordering rule is.
+   what the ordering rule is. If there is no sprint branch yet, create one off
+   `main` first and name it the way your team names sprint branches —
+   `feat/…`, as Lab 01 did.
 5. **Produce the artifacts.** Write `docs/runbooks/hotfix.md` and
    `docs/runbooks/rollback.md`. The hotfix runbook must answer: who may
    authorise a bypass, how is that authorisation recorded, and what is the
@@ -5683,17 +5704,26 @@ and strict where it must be strict.
 - [ ] **Step 2: Write `hints.md`**
 
 1. "Cut the release from the hotfix branch without merging:
-   Cut the release **before** you merge the hotfix. Head-branch auto-delete is
-   GitHub's default for new repositories, so once the pull request merges,
+   Cut the release **before** you merge the hotfix. Lab 05 turned on
+   delete-head-branches-on-merge, so once the pull request merges,
    `hotfix/42-tax-rounding` is gone and there is nothing left to tag.
 
    `git switch hotfix/42-tax-rounding && gh release create v0.1.1 --target
    hotfix/42-tax-rounding --generate-notes --repo "$REPO_SLUG"`."
-2. "To reconcile, open a PR from `main` into your sprint branch:
+2. "To reconcile, open a PR from `main` into your sprint branch. There is no
+   sprint branch yet — create one off `main` first, named the way your team
+   names sprint branches (`feat/…`, as Lab 01 did), then:
    `gh pr create --repo "$REPO_SLUG" --base <sprint-branch> --head main`."
 3. "The bypass is set on the `main` ruleset, not on the hotfix branch. Get the
    ruleset id with `gh api repos/$REPO_SLUG/rulesets --jq '.[] | select(.name
    == \"main-protection\") | .id'`."
+4. "The hotfix is merged by the bypass actor, not by you: you cannot approve
+   your own pull request, and the `main` ruleset wants one approving review.
+   Use the teammate's token for the merge —
+   `GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr merge <n> --repo
+   "$REPO_SLUG" --merge --admin`. The `--admin` flag never reaches the server:
+   it only stops the CLI from refusing locally. The bypass is granted because
+   the token belongs to a bypass actor."
 
 - [ ] **Step 3: Write `verify.sh`**
 
@@ -5767,8 +5797,9 @@ git commit -m "docs: add Lab 09 - the hotfix path"
 
 - [ ] **Step 1: Write `README.md`**
 
-Scenario: *"`web-app` needs the tax table that already exists in `platform-api`.
-Duplicating it is forbidden. You are not on that team. What now?"*
+Scenario: *"The tax table lives in this service's `src/domain/tax.ts` — in the
+lab repository, which belongs to another team. `web-app` needs it, and
+duplicating it is forbidden. You are not on that team. What now?"*
 
 Tasks:
 1. **Search before you build.**
@@ -5776,9 +5807,11 @@ Tasks:
    gh search code "taxRateBps" --owner "$ORG"
    gh search repos "tax" --owner "$ORG"
    ```
-   Record the search you ran and what you found. In a real enterprise this is
-   why *Internal Repositories* — org-wide read access to every repository —
-   exists.
+   Record the search you ran and what you found. The hit is the *lab
+   repository's own* `src/domain/tax.ts` — the implementation lives in another
+   team's repository, and the InnerSource move is to *contribute it upstream*
+   rather than to copy it. In a real enterprise this is why *Internal
+   Repositories* — org-wide read access to every repository — exists.
 2. **Open an issue in the source repository** proposing the change, not a
    surprise PR. Link it to the consuming repository's issue. This is the
    InnerSource courtesy norm: propose, then contribute.
@@ -5787,11 +5820,14 @@ Tasks:
    ```bash
    # Clone the source repository first - it is a different repository from the
    # one you are standing in. Then work on a branch of it.
-   git clone "https://github.com/${ORG}/${REPO_API}.git" ../platform-api
+   # REPO_API is already "<owner>/<repo>" - never prefix a slug with $ORG.
+   # In the build tier $ORG is your own account, not the organization, and
+   # the URL below would 404.
+   git clone "https://github.com/${REPO_API}.git" ../platform-api
    cd ../platform-api
    git checkout -b feat/42-export-report
    # ... create the shared module here, and commit it ...
-   git push "https://github.com/${ORG}/${REPO_API}.git" "feat/42-export-report:feat/42-export-report"
+   git push "https://github.com/${REPO_API}.git" "feat/42-export-report:feat/42-export-report"
 
    > **Why the obvious form does not work.** `git push "${ORG}:feat/42-export-report"`
    > looks like a `remote:branch` pair, but git parses a repository argument
@@ -5802,20 +5838,42 @@ Tasks:
    > And do not skip the clone: without it you are still standing in the lab
    > repository, and pushing its working copy would publish the entire
    > `orders-api` tree into `platform-api`.
-   gh pr create --repo "${REPO_WEB_APP}" \
-     --base main --head "${ORG}:feat/42-export-report" \
-     --title "[Lab 10] Share the tax table across repositories"
+   # gh's `--head owner:branch` form is documented as unsupported when the
+   # owner is an organization (cli/cli#10093), and platform-api is a sibling
+   # repository rather than a fork of web-app, so that form cannot express
+   # this head at all. Resolve both repositories by ID and use the mutation,
+   # which takes a repository ID and is unambiguous.
+   web_owner="${REPO_WEB_APP%%/*}"; web_name="${REPO_WEB_APP##*/}"
+   api_owner="${REPO_API%%/*}";     api_name="${REPO_API##*/}"
+   base_id="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){id}}' \
+     -f o="$web_owner" -f n="$web_name" --jq '.data.repository.id')"
+   head_id="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){id}}' \
+     -f o="$api_owner" -f n="$api_name" --jq '.data.repository.id')"
+   gh api graphql -f query='
+     mutation($base:ID!,$head:ID!,$title:String!){
+       createPullRequest(input:{baseRepositoryId:$base,headRepositoryId:$head,
+                                 baseRefName:"main",headRefName:"feat/42-export-report",title:$title}){
+         pullRequest{ url } } }' \
+     -f base="$base_id" -f head="$head_id" \
+     -f title="[Lab 10] Share the tax table across repositories"
    ```
    Get the `team-core` reviewer to approve.
 4. **Publish for real consumption.** Rather than copy-paste, publish the shared
-   code so the consumer installs it:
-   - Option A — a GitHub Package (npm): publish `shared-lib` to GitHub Packages
-     and consume it from `web-app` with a version range.
-   - Option B — a pnpm workspace across both repositories.
-   - Option C — a git submodule.
+   code so the consumer installs it.
+   **This lab requires Option A** — publish `shared-lib` to GitHub Packages
+   (npm) and consume it from `web-app` with a version range. (Option B, a
+   pnpm workspace across both repositories, and Option C, a git submodule,
+   are real InnerSource patterns and worth a paragraph in the runbook — but
+   the verifier checks for a published package, so publish the package.)
+   Before publishing, extend the token: `gh auth refresh -s packages`.
+   `GET /orgs/{org}/packages` answers 403 without `read:packages`, and the
+   verifier's `api()` helper swallows stderr, so a missing scope is
+   indistinguishable from an empty organization.
    Prove the consumer installs and imports it, and that the build fails if the
-   dependency is wrong. Prefer **Option A**: it is what enterprises actually
-   do, and it is the version that keeps the shared code *shared*.
+   dependency is wrong. Option A is what enterprises actually do, and it is the
+   version that keeps the shared code *shared*.
+   Commit the consumer's `package.json` and push it to `web-app`'s default
+   branch: the verifier reads the *committed* file, not your working copy.
 5. **Produce the artifact.** Write `docs/api/shared-tax-table.md` — the
    reference for the shared module — and note how a consumer is expected to
    propose changes back upstream. End with
@@ -5841,9 +5899,15 @@ the shared-package publish are both real on the Free plan.
 
 1. "`gh search code taxRateBps --owner $ORG` searches across every repository
    in the organization. It needs `read:org`, which your token has."
-2. "A cross-repo PR needs the head specified as `owner:branch`:
-   `--head ${ORG}:feat/42-export-report`. Push the branch to the source repo
-   first with `git push ${ORG}:feat/42-export-report`."
+2. "Push the branch to the source repository first, and write the URL and the
+   refspec separately — git reads a repository argument containing a `:` as a
+   URL, so `git push ${ORG}:feat/42-export-report` cannot work:
+   `git push "https://github.com/${REPO_API}.git" "feat/42-export-report:feat/42-export-report"`.
+   Then open the cross-repo pull request. `gh pr create --head owner:branch`
+   is documented as unsupported when the owner is an organization
+   (cli/cli#10093), and `platform-api` is a sibling repository rather than a
+   fork of `web-app` — so resolve both repositories by ID and use the GraphQL
+   mutation shown in the README."
 3. "To publish to GitHub Packages: add `.npmrc` with
    `//npm.pkg.github.com/:_authToken=\${NODE_AUTH_TOKEN}`, set
    `publishConfig.registry`, and create a package-scoped token."
@@ -5877,9 +5941,13 @@ else
 fi
 
 # 2. The shared code was published
-# Needs the read:packages scope. Without it the API answers 403 and this
-# silently reports 0 - so the scope is refreshed in Lab 10's README.
-packages="$(api "orgs/${ORG}/packages?package_type=npm" | jq 'length' 2>/dev/null || echo 0)"
+# Needs the read:packages scope (`gh auth refresh -s packages`, which the
+# README's task 4 does before publishing). Without it the API answers 403 and
+# this silently reports 0.
+# The owning account may be an organization or a user account depending on the
+# tier, so try both endpoints.
+packages="$( { api "orgs/${ORG}/packages?package_type=npm"; api "users/${ORG}/packages?package_type=npm"; } \
+  | jq -s 'add // [] | map(.name) | unique | length' 2>/dev/null || echo 0)"
 if [ "${packages:-0}" -ge 1 ]; then
   ok "a package was published to GitHub Packages"
 else
@@ -5888,7 +5956,11 @@ fi
 
 # 3. The consumer depends on it
 consumer_pkg="$(api "repos/${REPO_WEB_APP}/contents/package.json" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
-if printf '%s' "$consumer_pkg" | grep -qE "\"(@${ORG_LOGIN}/|github:)"; then
+# npm scopes must be lower-case, and the owning account is $ORG (or
+# $ORG_LOGIN, depending on the tier), so compare in lower case and accept
+# either owner.
+scope_a="${ORG,,}"; scope_b="${ORG_LOGIN,,}"
+if printf '%s' "$consumer_pkg" | grep -qE "\"(@(${scope_a}|${scope_b})/|github:)"; then
   ok "the consumer depends on the shared package"
 else
   bad "the consumer depends on the shared package" "a shared dependency in package.json" "(not found)"
@@ -5981,21 +6053,37 @@ Tasks:
    ```
    Add a test that fails without the fix — a `customerId` of
    `=cmd|'/c calc'!A1` and one of `Acme, Inc.`.
-2. **Dependabot.** Enable it:
+2. **Dependabot.** Two different features share the name. Turn on **security
+   alerts**:
    `gh api --method PUT repos/$REPO_SLUG/vulnerability-alerts`.
-   It will open a PR for the outdated dependency. Review it, run it, merge it.
-   Then configure `.github/dependabot.yml` with a weekly schedule and grouping
-   rules. Note that `dependabot.yml` was seeded in Task 2.2 — extend it, and
-   make sure the grouping produces the behaviour you want.
-3. **Secret scanning push protection — live.** Push the hardcoded credential
-   planted in Lab 08:
+   That surfaces the advisory on the pinned `minimist@1.2.5`; it does **not**
+   open version-update pull requests. **Version updates** come from
+   `.github/dependabot.yml`, which was seeded in Task 2.2 — extend it with a
+   weekly schedule and grouping rules, and make sure the grouping produces
+   the behaviour you want. The version-update pull request for the outdated
+   dependency comes from that file: `minimist` is a runtime dependency, so it
+   is not swallowed by the seeded `dev-dependencies` group.
+   Review the pull request, run it, merge it. One catch: the `pr-title` check
+   on `main` requires the lab convention, and Dependabot's own title does not
+   match it — retitle the pull request to `[Lab 11] Bump minimist from 1.2.5`
+   (or whatever version it targets) so the check goes green and the merge is
+   allowed.
+3. **Secret scanning push protection — live.** The credential is on the
+   `lab/08-plant-secret` branch that Lab 08 left unpushed. Push *that* branch:
    ```bash
-   git push origin main
+   git switch lab/08-plant-secret
+   git push origin lab/08-plant-secret
    ```
    **GitHub rejects the push.** This is the centrepiece of the lab: the policy
    physically prevents the mistake, rather than a checklist reminding you not
-   to make it. Then move the credential into environment configuration, commit
-   a `.env.example`, and push successfully.
+   to make it. The commit stays local; nothing is on the server.
+   Then replace the literal in `src/infra/config.ts` with a value read from
+   the environment, commit a `.env.example`, amend the local commit
+   (`git commit --amend`) — the branch has never been pushed, so nothing is
+   being rewritten on the server — and push again:
+   ```bash
+   git push origin lab/08-plant-secret
+   ```
    If the push *succeeds*, the lab has failed — remove the string immediately
    and report it.
 4. **Add `osv-scanner` and `gitleaks` to CI.** Run them locally first:
@@ -6018,7 +6106,14 @@ Tasks:
            - "src/application/**"
        pattern: console.log(...)
    ```
-   Run it, wire it into `ci.yml`, and watch it fail on a deliberate violation.
+   Run it. It will fire immediately on the seed's `console.log` in
+   `src/application/exportReport.ts` — that is the point of the exercise, and
+   it is also why you cannot simply commit the rule and walk away: the
+   `verify` job is a required status check on `main`, so a red Semgrep step
+   blocks every pull request that follows. Remove the `console.log` (or, if
+   it must stay, add a `// nosemgrep:ignore` with a reason), then wire the
+   rule into `ci.yml` and land the rule and the fix in the same pull
+   request, so `main` is green when you are done.
 6. **SBOM and provenance.** Generate an SBOM with `syft` and attach it to the
    release:
    ```bash
@@ -6030,12 +6125,19 @@ Tasks:
    you do when a secret *does* leak. The order matters: **rotate first, then
    remove**, because assume it was harvested. End with
    `<!-- produced-by: Lab 11 — supply-chain-security -->`.
+8. **Land it on `main`.** Everything above has to be on `main` before the
+   verifier can see it. Open one pull request titled
+   `[Lab 11] Harden the supply chain`, get the teammate's approval (the
+   `main` ruleset requires one approving review and the `verify` and
+   `pr-title` checks), and merge it. The CSV fix and its test go in the
+   same PR — a fix without a test is half a fix.
 
-Success criteria: CodeQL and security workflows exist on `main`; a Dependabot PR
-was merged; CI contains the `osv-scanner` and `gitleaks` steps; a `.semgrep/`
-rule file exists; secret-scanning push protection is enabled; the CSV-injection
-flaw is fixed and covered by a test; `docs/runbooks/security-incident.md` exists
-with a correct footer.
+Success criteria: the CodeQL workflow exists on `main` and `ci.yml` there
+contains the `osv-scanner`, `gitleaks` and `semgrep` steps; a Dependabot PR
+was merged; a `.semgrep/` rule file exists on `main`; secret-scanning push
+protection is enabled; the CSV-injection flaw is fixed on `main` and covered by
+a test;
+`docs/runbooks/security-incident.md` exists with a correct footer.
 
 What this solves: *Enforceability*, in the dimension where "someone must
 remember" is most dangerous.
@@ -6070,8 +6172,9 @@ api() { gh api "$@" 2>/dev/null; }
 push_prot="$(api "repos/${REPO_SLUG}" --jq '.security_and_analysis.secret_scanning_push_protection.status')"
 check "secret-scanning push protection is enabled" "enabled" "$push_prot"
 
-# 2. CodeQL and security workflows exist
-for wf in codeql security; do
+# 2. The CodeQL workflow exists on main. There is no security.yml: the
+#    osv-scanner, gitleaks and semgrep steps live in ci.yml (see check 3).
+for wf in codeql; do
   exists="$(api "repos/${REPO_SLUG}/contents/.github/workflows/${wf}.yml?ref=main" --jq '.sha' 2>/dev/null)"
   if [ -n "$exists" ]; then
     ok ".github/workflows/${wf}.yml exists on main"
@@ -6086,11 +6189,12 @@ check_contains "CI contains an osv-scanner step" "osv-scanner" "$ci_content"
 check_contains "CI contains a gitleaks step" "gitleaks" "$ci_content"
 check_contains "CI contains a semgrep step" "semgrep" "$ci_content"
 
-# 4. A semgrep rule file exists
-if compgen -G ".semgrep/*.yml" > /dev/null; then
-  ok "a .semgrep rule file exists"
+# 4. A semgrep rule file exists on main
+semgrep_rules="$(api "repos/${REPO_SLUG}/contents/.semgrep?ref=main" --jq '.[].name' 2>/dev/null)"
+if printf '%s' "$semgrep_rules" | grep -qE '\.ya?ml$'; then
+  ok "a .semgrep rule file exists on main"
 else
-  bad "a .semgrep rule file exists" ".semgrep/*.yml" "(none found)"
+  bad "a .semgrep rule file exists on main" ".semgrep/*.yml on main" "(none found)"
 fi
 
 # 5. A Dependabot PR was merged
@@ -6142,7 +6246,8 @@ git commit -m "docs: add Lab 11 - supply chain and secrets"
 
 **Interfaces:**
 - Consumes: `curriculum/scripts/audit-trail.sh`, `curriculum/scripts/check-docs.sh`
-- Produces: `docs/adr/ADR-0002-release-governance.md`, `docs/runbooks/offboarding.md`
+- Produces: `docs/adr/ADR-0002-release-governance.md`, `docs/runbooks/offboarding.md`,
+  `docs/runbooks/governance-summary.md`
 
 - [ ] **Step 1: Write `README.md`**
 
@@ -6157,9 +6262,11 @@ Tasks:
    - Which merges bypassed a rule, and who did it?
    - Which commits reached `main`, and which environment approval unblocked each
      production deployment?
-   Add a `--since` filter and a `--format json` mode. The seeded version covers
-   merged PRs, reviews, commits, deployments, workflow runs and rulesets; you
-   are adding path filtering and the bypass question.
+   The seeded script already applies a `--since` window and can emit JSON.
+   Extend it: add path filtering (which pull requests touched `src/domain/`),
+   per-rule attribution (which rule was bypassed, not merely that one was),
+   and a `--format json` mode that emits one document rather than the text
+   sections followed by a JSON fragment.
 2. **Answer the audit questions** with it. Paste the answers into
    `docs/adr/ADR-0002-release-governance.md` alongside the governance model:
    which rulesets exist, who can bypass them, and what the emergency path is.
@@ -6187,8 +6294,13 @@ Tasks:
    # 5. Now revoke the credential.
    gh auth logout --user "$TEACHME"
 
-   # 6. Re-invite them — the labs need them for a re-run.
+   # 6. Re-invite them — the labs need them for a re-run. The org
+   #    membership alone is not enough: the teammate must be back in the
+   #    teams too, or the review, the bypass and the code-owner approval
+   #    all fail on the next run.
    gh api --method PUT "orgs/$ORG/memberships/$TEACHME" --jq .state
+   gh api --method PUT "orgs/$ORG/teams/$TEAM_CORE/memberships/$TEACHME"
+   gh api --method PUT "orgs/$ORG/teams/$TEAM_WEB/memberships/$TEACHME"
    ```
 
    Step 4 is the one that proves it: you cannot "try an action as them" once
@@ -6207,7 +6319,8 @@ Tasks:
    genuinely has no producing lab, move it out of `docs/`.
 5. **Write the governance summary** — one page answering "how is change
    controlled in this repository, and who can override it?" Save it as
-   `docs/runbooks/governance-summary.md`.
+   `docs/runbooks/governance-summary.md` and end it with
+   `<!-- produced-by: Lab 12 — governance-drill -->`.
 
 Success criteria: `curriculum/scripts/audit-trail.sh` runs and its output
 contains the Lab 01 PR and at least one bypass; `docs/adr/ADR-0002-release-governance.md`
@@ -6250,15 +6363,21 @@ else
   bad "curriculum/scripts/audit-trail.sh runs" "exit 0" "non-zero exit"
 fi
 
-# 2. Its output mentions the governance artifacts
-audit_out="$(bash curriculum/scripts/audit-trail.sh 2>/dev/null || true)"
-check_contains "the audit trail lists rulesets in force" "Rulesets in force" "$audit_out"
-check_contains "the audit trail lists deployments" "Deployments" "$audit_out"
-# "Rulesets in force" and "Deployments" are the seeded script's own section
-# headings - they print whenever the script runs at all, so they prove nothing.
-# What the success criteria actually demand is the Lab 01 pull request and a
-# merge that bypassed a rule.
-check_contains "the audit trail contains a bypass" "bypass" "$audit_out"
+# 2. Its output contains what the success criteria demand: the Lab 01 pull
+#    request, and at least one merge that bypassed a rule. The seeded
+#    script's section headings ("Rulesets in force", "Deployments", "Rule
+#    bypass candidates") print unconditionally, so they prove nothing.
+if printf '%s' "$audit_out" | grep -qF '[Lab 01]'; then
+  ok "the audit trail lists the Lab 01 pull request"
+else
+  bad "the audit trail lists the Lab 01 pull request" "the Lab 01 PR" "(not found)"
+fi
+bypass_count="$(printf '%s' "$audit_out" | grep -cE 'approving review\(s\)$' || true)"
+if [ "${bypass_count:-0}" -ge 1 ]; then
+  ok "the audit trail lists at least one rule bypass (${bypass_count})"
+else
+  bad "the audit trail lists at least one rule bypass" ">= 1" "${bypass_count:-0}"
+fi
 
 # 3. The ADR and the runbooks exist
 for p in docs/adr/ADR-0002-release-governance.md docs/runbooks/offboarding.md docs/runbooks/governance-summary.md; do
@@ -6282,11 +6401,22 @@ else
 fi
 
 # 5. The teammate is back in the organization (removed then re-invited)
-# GET /orgs/{org}/members/{username} answers 204 with NO body for a confirmed
-# member, and gh api prints nothing and exits 0 on a 204 - so reading .state
-# from it silently yields nothing. Use the member list instead.
-member_login="$(api "orgs/${ORG}/members?per_page=100" --jq ".[] | select(.login==\"${TEACHME}\") | .login" 2>/dev/null | head -1)"
-check "teammate ${TEACHME} is an active org member again" "active" "$member_state"
+# GET /orgs/{org}/memberships/{username} returns the membership object, so
+# .state is readable ("active" or "pending"). The /members LIST endpoint
+# cannot be used here: it omits pending invitees, and a re-invited member
+# stays "pending" until they accept the invitation - so a learner who did
+# the drill perfectly would still be reported as "not a member".
+member_state=""
+for org in "$ORG" "$ORG_LOGIN"; do
+  state="$(api "orgs/${org}/memberships/${TEACHME}" --jq '.state // ""' 2>/dev/null)"
+  case "$state" in
+    active|pending) member_state="$state"; break ;;
+  esac
+done
+case "$member_state" in
+  active|pending) ok "teammate ${TEACHME} has an org membership again (${member_state})" ;;
+  *)             bad "teammate ${TEACHME} has an org membership again" "active or pending" "${member_state:-none}" ;;
+esac
 
 finish "Lab 12"
 ```
