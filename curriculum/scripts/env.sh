@@ -71,6 +71,32 @@ case "$XGH_TIER" in
     ;;
 esac
 
+# Fail closed if the organization already exists and you do not administer
+# it.
+#
+# The name is derived, and GitHub organization logins and usernames share
+# one global namespace: someone else can already hold "<your-handle>-emu".
+# A kit that quietly administers a stranger's organization - creating
+# teams in it, inviting a teammate into it, transferring a repository into
+# it - is worse than one that refuses to start. Two API calls, and only
+# when the organization actually exists.
+if gh api "orgs/${ORG_LOGIN}" --jq .login >/dev/null 2>&1; then
+  _role="$(gh api "orgs/${ORG_LOGIN}/memberships/${GITHUB_USER}" --jq .role 2>/dev/null)" || _role=""
+  if [ "$_role" != "admin" ]; then
+    case "$_role" in
+      member) _where="a member, not an admin" ;;
+      "")     _where="not a member" ;;
+      *)      _where="a ${_role}" ;;
+    esac
+    printf 'env.sh: the organization %s already exists, and you are %s there.\n' \
+      "$ORG_LOGIN" "$_where" >&2
+    printf '  It is not yours to administer. Either pick a different handle,\n' >&2
+    printf '  or set ORG_LOGIN to an organization you own.\n' >&2
+    printf '  (If you know you own it, check that gh has the read:org scope.)\n' >&2
+    return 1 2>/dev/null || exit 1
+  fi
+fi
+
 # The rest of the repository coordinates. ORG and REPO are derived from
 # REPO_SLUG, so overriding REPO_SLUG alone still retargets the kit — and every
 # name below is derived from ORG, so the sibling repositories always follow the
@@ -83,23 +109,17 @@ esac
 : "${TEAM_WEB:=team-web}"
 : "${LAB_PREFIX:=lab:}"
 
-# Where the capability probe writes its results. Unique per run, so two
-# concurrent probes cannot interleave, and under a writable temp directory.
-# Where the probe writes its JSON. The filename carries the tier and the PID,
-# so two probes at different tiers never write the same file.
+# Where the capability probe writes its results. The probe creates the file
+# itself, with mktemp, so the name is unique per run and no pre-existing
+# path can be followed.
 : "${PROBE_JSON_DIR:=${TMPDIR:-${TMP:-/tmp}}}"
-if [ -z "${PROBE_JSON:-}" ]; then
-  PROBE_JSON="${PROBE_JSON_DIR}/xghcollab-capabilities-$$-${XGH_TIER}.json"
-  PROBE_JSON_DEFAULT=1
-elif [ -z "${PROBE_JSON_DEFAULT+x}" ]; then
-  # PROBE_JSON was set by the user, not computed here. Re-sourcing this file
-  # must not flip the flag, or the probe stops recomputing its own path.
-  PROBE_JSON_DEFAULT=0
-fi
+# The probe creates the file with mktemp and writes there. Nothing is
+# pre-computed here: a path derived from $$ is predictable, and on a
+# shared machine a local attacker can pre-plant a symlink at it.
 
 export XGH_TIER ORG_LOGIN TEACHME REHEARSAL_ORG
 export REPO_SLUG ORG REPO OWNER TEAM_CORE TEAM_PLATFORM TEAM_WEB LAB_PREFIX
-export PROBE_JSON PROBE_JSON_DIR PROBE_JSON_DEFAULT
+export PROBE_JSON_DIR
 
 # Where the three org repositories live, for the InnerSource lab.
 : "${REPO_API:=${ORG}/platform-api}"

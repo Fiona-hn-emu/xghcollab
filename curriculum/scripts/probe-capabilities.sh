@@ -58,17 +58,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # GITHUB_USER unset and die later with "PROBE_JSON: unbound variable".
 source "${SCRIPT_DIR}/env.sh" || exit 1
 
-# Recompute the output path for the tier this run is actually using. A shell
-# that sourced env.sh earlier froze PROBE_JSON with the tier it had then, so
-# two probes at different tiers in one shell would write the same file and the
-# second would silently replace the first - and the learner environment and
-# the rehearsal keep different probe results that both have to survive.
-if [ "${PROBE_JSON_DEFAULT:-0}" = "1" ]; then
-  PROBE_JSON="${PROBE_JSON_DIR:-${TMPDIR:-${TMP:-/tmp}}}/xghcollab-capabilities-$$-${XGH_TIER}.json"
+# Create the output file exclusively, with mktemp. mktemp never reuses a
+# path and creates the file itself, so a symlink pre-planted at a
+# predictable name in a shared temporary directory cannot redirect the
+# write. The tier is in the name, so two probes at different tiers are
+# still told apart at a glance.
+if ! PROBE_JSON="$(mktemp "${PROBE_JSON_DIR:-${TMPDIR:-${TMP:-/tmp}}}/xghcollab-capabilities-${XGH_TIER}-XXXXXX.json" 2>/dev/null)"; then
+  printf 'probe-capabilities.sh: could not create a temporary file under %s\n' \
+    "${PROBE_JSON_DIR:-${TMPDIR:-${TMP:-/tmp}}}" >&2
+  exit 1
 fi
-
-# env.sh owns the path; the probe only truncates and writes it.
-: > "$PROBE_JSON"
 
 ROWS=()
 REPO_REACHABLE=""
