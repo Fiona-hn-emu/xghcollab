@@ -23,9 +23,11 @@ while IFS= read -r file; do
     continue
   fi
   lab_num="$(printf '%s' "$footer" | sed -n -E 's/^<!-- produced-by: Lab ([0-9]{2}) .*/\1/p' | head -n 1)"
-  # The labs directory does not exist until Phase 4; skip the existence check
-  # until then rather than failing the whole check on an empty tree.
-  if [ -d "$LABS_DIR" ]; then
+  # The lab DIRECTORIES do not exist until Phase 4; skip the existence check
+  # until then rather than failing the whole check on an empty tree. The test
+  # is on the numbered lab directories, not on curriculum/labs itself: that
+  # directory exists from Phase 3, because verify-all.sh lives in it.
+  if ls -d "${LABS_DIR}/"[0-9][0-9]-* >/dev/null 2>&1; then
     if ! ls -d "${LABS_DIR}/${lab_num}-"* >/dev/null 2>&1; then
       printf 'UNKNOWN LAB     %s (references Lab %s)\n' "${file#"${REPO_ROOT}/"}" "$lab_num"
       fail=$((fail + 1))
