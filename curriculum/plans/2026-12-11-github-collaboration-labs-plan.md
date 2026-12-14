@@ -2977,9 +2977,9 @@ are written down rather than left implicit in the matrix:
    not a Team/Enterprise-only feature. (The *ruleset* rule
    `pull_request.require_code_owner_review` is the paid variant; the
    branch-protection sub-setting is Free on public repositories.)
-3. **Branch push restrictions and ruleset bypass lists require an org-owned
-   repository.** A personal-account repository on the Free plan cannot use
-   either, which is why Lab 00 transfers this one into an organization.
+3. **Branch push restrictions and ruleset bypass lists require an org-owned repo.**
+   A personal-account repository on the Free plan cannot use either, which is why
+   Lab 00 transfers this one into an organization.
 
 ## If you make the repository private
 
@@ -6384,8 +6384,12 @@ source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
-# 1. The audit script runs
-if bash curriculum/scripts/audit-trail.sh >/dev/null 2>&1; then
+# 1. The audit script runs. Its output is captured, not discarded: the
+#    assertions below read it, and `set -u` would abort on an unset
+#    `$audit_out` before any of them ran.
+audit_out="$(bash curriculum/scripts/audit-trail.sh 2>/dev/null)"
+audit_rc=$?
+if [ "$audit_rc" -eq 0 ]; then
   ok "curriculum/scripts/audit-trail.sh runs"
 else
   bad "curriculum/scripts/audit-trail.sh runs" "exit 0" "non-zero exit"
@@ -6772,7 +6776,7 @@ is not a check.
 | 4 | `enterprise-mapping.md` exists, is probe-verified, and records the three corrections | `grep -qF "Org-wide rulesets are Team/Enterprise" curriculum/enterprise-mapping.md`; `grep -qF "Required code-owner review is available on public repos on Free" curriculum/enterprise-mapping.md`; `grep -qF "Branch push restrictions and ruleset bypass lists require an org-owned repo" curriculum/enterprise-mapping.md`; `grep -qF "https://docs.github.com" curriculum/enterprise-mapping.md` |
 | 5 | `feature-glossary.md` covers the required breadth | `for t in Issues Discussions "Projects v2" Pull requests CODEOWNERS "Branch protection" Rulesets "GitHub Actions" Environments Releases Packages Codespaces "Merge queue" CodeQL Dependabot "Secret scanning" Webhooks "Audit log" "Enterprise Managed Users" "SAML SSO"; do grep -qiF "$t" curriculum/feature-glossary.md \|\| echo "MISSING $t"; done` — expect no output |
 | 6 | `toolchain.md` lists every tool with a Windows install command and its lab | `for f in curriculum/toolchain.md; do grep -qF "Windows install" "$f" \|\| echo "NO WINDOWS COLUMN"; done`; and every row of the Required table names a Lab and a Windows install command |
-| 7 | Every `docs/` file has a footer; every `curriculum/` file has the banner | `bash curriculum/scripts/check-docs.sh`; `find curriculum -name '*.md' -print0 \| xargs -0 -I{} sh -c 'head -1 "{}" \| grep -q "^> 🧪 Training artifact" \|\| echo "MISSING BANNER: {}"'` — expect no output. **Do not use `curriculum/**/*.md`**: `globstar` is off by default in bash, so `**` collapses to `*` and the check silently inspects the wrong files |
+| 7 | Every `docs/` file has a footer; every `curriculum/` file has the banner | `bash curriculum/scripts/check-docs.sh`; `find curriculum -name '*.md' -print0 \| xargs -0 -I{} sh -c 'head -3 "{}" \| grep -q "^> 🧪 Training artifact" \|\| echo "MISSING BANNER: {}"'` — expect no output. **Do not use `curriculum/**/*.md`**: `globstar` is off by default in bash, so `**` collapses to `*` and the check silently inspects the wrong files. **`head -3`, not `head -1`**: a lab `README.md` opens with its `# Lab NN — <title>` heading and carries the banner on the next line, as the Phase 4 preamble requires; `head -1` would fail all thirteen of them |
 | 8 | The git history tells the story of the 12 labs in order, each as a merged PR | `git log --first-parent --merges --oneline main \| wc -l` is at least 12, and `git log --first-parent --merges --oneline main` lists them in lab order. `--merges` matters: a squashed merge produces no merge commit, so a *correct* history would otherwise fail the check |
 
 - [ ] **Step 4: Refresh the capability probe results**
