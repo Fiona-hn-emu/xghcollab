@@ -74,9 +74,9 @@ are written down rather than left implicit in the matrix:
    not a Team/Enterprise-only feature. (The _ruleset_ rule
    `pull_request.require_code_owner_review` is the paid variant; the
    branch-protection sub-setting is Free on public repositories.)
-3. **Branch push restrictions and ruleset bypass lists require an org-owned
-   repository.** A personal-account repository on the Free plan cannot use
-   either, which is why Lab 00 transfers this one into an organization.
+3. **Branch push restrictions and ruleset bypass lists require an org-owned repo.**
+   A personal-account repository on the Free plan cannot use either, which is why
+   Lab 00 transfers this one into an organization.
 
 ## If you make the repository private
 
