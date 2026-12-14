@@ -36,7 +36,7 @@ These apply to every task. Each task's steps implicitly include them.
 8. **Verification scripts are idempotent** — running one twice yields the same result and never errors out on the second run. They assert **GitHub-side state**, not merely local file existence, and exit non-zero if any assertion fails.
 9. **No destructive git operations.** No `git push --force`, no `git reset --hard` on `main`, no history rewriting, no `git clean -fdx` on the working tree.
 10. **Git transport.** `git config http.version HTTP/1.1` must be set before any fetch/push (see Task 0.1). Without it, `git fetch` fails intermittently with `OpenSSL SSL_read: Connection was reset`.
-11. **Token scopes.** `gh` must be refreshed with the `project` scope before Lab 03: `gh auth refresh -s project`. Verified needed: `gh project list` currently fails with `your authentication token is missing required scopes [read:project]`.
+11. **Token scopes.** `gh` must be refreshed with the `project` and `admin:org` scopes before Lab 00: `gh auth refresh -s project,admin:org`. Verified needed: `gh project list` currently fails with `your authentication token is missing required scopes [read:project]`. The organization-administration calls (creating teams, inviting the teammate, granting team access, deleting the rehearsal organization) additionally require that you be the organization's **owner** — a scope alone is not sufficient.
 12. **Labels and branches are namespaced.** Issues carry `lab:NN`; branches are `lab/NN-slug`; milestones are `v1.4`. Cleanup is one script: `curriculum/scripts/reset.sh`.
 13. **No machine-specific or account-specific literals.** No absolute local path, no personal account handle and no fixed organization login appears anywhere in the kit. Local paths are derived at run time (`git rev-parse --show-toplevel`); GitHub identities come from `env.sh`; the static files that must name the organization carry a `{{ORG_LOGIN}}` placeholder that `setup.md` instantiates once. The kit is forked by other people: it must work for someone whose folder layout, account name and organization name are all different from the author's.
 
@@ -441,7 +441,7 @@ substituted once:
 
 | File | Written by | Placeholder substituted |
 |---|---|---|
-| `.github/ISSUE_TEMPLATE/config.yml` | the kit (Task 2.2) | `curriculum/setup.md` §4.5, during Lab 00 |
+| `.github/ISSUE_TEMPLATE/config.yml` | the kit (Task 2.2) | `curriculum/setup.md` §6, during Lab 00 |
 | `.github/CODEOWNERS` | you, in Lab 07 | you, when you write the file |
 
 If you add a file that must name the organization, give it the same
@@ -2012,11 +2012,22 @@ with a Windows install command for every entry, is in
 error: your authentication token is missing required scopes [read:project]
 ```
 
+Provisioning the organization needs `admin:org` as well — creating teams,
+inviting the teammate, granting team access, and removing the organization in
+the rehearsal are all organization-administration calls, and `read:org` is
+read-only.
+
 ```bash
-gh auth refresh -s project
+gh auth refresh -s project,admin:org
 ```
 
-Re-check with `gh auth status`. The scope list should now include `project`.
+Re-check with `gh auth status`. The scope list should now include `project`
+and `admin:org`.
+
+> **Scopes are necessary but not sufficient.** You must also be the **owner**
+> of the organization you are managing. The calls in §2 and §4 fail with a
+> permission error if you are only a member of an organization someone else
+> owns.
 
 ---
 
@@ -2052,14 +2063,15 @@ Then give `gh` a second session:
 ```bash
 gh auth login          # sign in as the teammate, in a second terminal
 gh auth status         # both accounts listed
-gh auth switch --user "$TEACHME"
-gh auth switch --user "$GITHUB_USER"
 ```
 
-To run a single command as the teammate without switching:
+**You never need to `gh auth switch`.** The kit always runs as *you*, so
+switching would only change which account the `gh` calls use — and the labs
+deliberately keep targeting your own organization. To act as the teammate for a
+single command, pass their token instead:
 
 ```bash
-GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review 42 --approve
+GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve --repo "$REPO_SLUG"
 ```
 
 > This `GH_TOKEN=...` pattern is how a real service-account reviewer bot is
@@ -2071,23 +2083,38 @@ play author and reviewer.
 
 ---
 
-## 2. Create the organization
+## 2. Create the organization and the teams
+
+### 2.1 Create the organization
+
+**GitHub does not expose organization creation on github.com.** There is no
+`POST /orgs` in the REST API — the only route is `POST /admin/organizations`,
+and its own documentation says it is "only available to authenticated site
+administrators. Normal users will receive a `404` response." On github.com,
+creating an organization is a browser flow.
+
+Go to <https://github.com/organizations/new> and create it:
+
+- **Organization name:** anything — it is cosmetic.
+- **Contact email:** an address you control.
+- **Plan:** the Free plan.
+- **Login:** it must be exactly `$ORG_LOGIN` from §0.0. If GitHub says the name
+  is taken, pick another, then `export ORG_LOGIN=<something-else>` and
+  re-source `env.sh` before continuing.
+
+Then verify from the command line:
 
 ```bash
-gh api --method POST orgs \
-  -f "login=${ORG_LOGIN}" \
-  -f "profile_name=${ORG_LOGIN}" \
-  -f description='Northwind Trading - GitHub collaboration curriculum'
+gh api "orgs/${ORG_LOGIN}" --jq .login
 ```
 
-Verify: `gh api "orgs/${ORG_LOGIN}" --jq .login`
+Expected: your organization login.
 
-The login is `$ORG_LOGIN` from §0.0 — namespaced by your own account so that
-no two people running this curriculum can ask for the same name. Organization
-logins are global and permanent: if you ever need a different one, export
-`ORG_LOGIN=<something-else>` before this section and re-source `env.sh`.
+> **The login is global and permanent.** It is namespaced by your own account
+> so that no two people running this curriculum can ask for the same one — but
+> once claimed, that name belongs to you for good.
 
-### 2.1 Create the teams
+### 2.2 Create the three teams
 
 ```bash
 gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-core \
@@ -2098,17 +2125,70 @@ gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-web \
   -f description='Web clients' -f privacy=closed
 ```
 
-### 2.2 Add the teammate to the organization and to team-core
+### 2.3 Add the teammate to the organization
 
 ```bash
-gh api --method PUT "orgs/${ORG_LOGIN}/members/${TEACHME}" --jq .state
-gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/memberships/${TEACHME}"
+gh api --method PUT "orgs/${ORG_LOGIN}/memberships/${TEACHME}" --jq .state
 ```
+
+Expected: `pending`.
+
+> The endpoint is `/memberships/`, not `/members/`. `/members/` is a read-only
+> list, and reading `.state` from it returns nothing at all — worth knowing,
+> because the two paths sit one word apart and the failure is silent.
 
 > If GitHub asks for two-factor authentication on the invitation, complete it —
 > the invitation is not usable until you do.
 
-### 2.3 Create the three sibling repositories
+**The teammate must accept.** A membership stays `pending` until the invitee
+accepts it in the browser, and a team membership cannot become `active` while
+the organization membership is pending. As the teammate, open the invitation
+email, accept it, and confirm:
+
+```bash
+gh api "orgs/${ORG_LOGIN}/members/${TEACHME}" --jq .state
+```
+
+Expected: `active`.
+
+### 2.4 Fill in the team topology
+
+The three teams have deliberately **asymmetric** membership, so that Lab 00's
+least-privilege drill and Lab 12's offboarding drill have something real to
+operate on:
+
+| Team | Members |
+|---|---|
+| `team-core` | you and the teammate |
+| `team-platform` | you |
+| `team-web` | the teammate |
+
+```bash
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/memberships/${TEACHME}"
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/memberships/${GITHUB_USER}"
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/memberships/${GITHUB_USER}"
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_WEB}/memberships/${TEACHME}"
+```
+
+Verify each one — this endpoint returns the membership object, so `.state` is
+readable:
+
+```bash
+for t in "$TEAM_CORE" "$TEAM_PLATFORM" "$TEAM_WEB"; do
+  for u in "$GITHUB_USER" "$TEACHME"; do
+    printf '%-16s %-20s ' "$t" "$u"
+    gh api "orgs/${ORG_LOGIN}/teams/$t/memberships/$u" --jq .state 2>/dev/null || echo "-"
+  done
+done
+```
+
+Expected: `active` for the four pairs in the table above, and `-` for the rest.
+
+---
+
+## 3. Create the sibling repositories and move this repository in
+
+### 3.1 Create the three sibling repositories
 
 ```bash
 gh repo create "${ORG_LOGIN}/platform-api" --public --add-readme
@@ -2116,16 +2196,11 @@ gh repo create "${ORG_LOGIN}/shared-lib"   --public --add-readme
 gh repo create "${ORG_LOGIN}/web-app"      --public --add-readme
 ```
 
-### 2.4 Grant the teams access
+Lab 10 builds a shared tax-table module in `platform-api` and consumes it from
+`web-app`. You will write that module yourself in Lab 10 — these repositories
+start empty on purpose.
 
-```bash
-gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/pulls/${REPO_SLUG}" -f permission=push
-gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/pulls/${REPO_SLUG}" -f permission=push
-```
-
----
-
-## 3. Move this repository into the organization
+### 3.2 Move this repository into the organization
 
 **This is the step that makes the rest of the curriculum real.** Three
 capabilities in later labs are *impossible* in a personal-account repository on
@@ -2152,17 +2227,80 @@ GitHub permanently redirects the old URL, so any bookmark still works.
 
 ---
 
-## 4. Enable the repository features the labs use
+## 4. Grant the teams access
+
+This has to happen **after** §3, because the repository must belong to the
+organization before a team can be granted access to it. GitHub says so
+explicitly: "The repository must be owned by the organization… You will get a
+`422 Unprocessable Entity` status if you attempt to add a repository to a team
+that is not owned by the organization."
+
+```bash
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/repos/${REPO_SLUG}" -f permission=push
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/repos/${REPO_SLUG}" -f permission=push
+```
+
+> The route is `/teams/{slug}/repos/{owner}/{repo}`. There is no `/pulls/`
+> segment in the GitHub API path for this operation.
+
+Verify:
+
+```bash
+gh api "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/repos/${REPO_SLUG}" --jq .permissions
+```
+
+Expected: `push`.
+
+### 4.1 Least-privilege drill
+
+Access is granted deliberately, per team, and is auditable — not scattered
+across twelve direct invitations. This drill proves the boundaries are real.
+
+Give the teammate `Triage` on `web-app`:
+
+```bash
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_WEB}/repos/${REPO_WEB_APP}" -f permission=triage
+```
+
+`team-core` already has `push` on the lab repository from §4, so the teammate
+inherits `push` there.
+
+Now **as the teammate**, attempt each of these and record what actually
+happened — some will succeed and some will not, and which one is the lesson:
+
+| # | Attempt | Command |
+|---|---|---|
+| a | push a branch to the lab repository | `git push origin lab/00-drill` |
+| b | merge a pull request | `gh pr merge <n> --repo "$REPO_SLUG" --admin` |
+| c | change repository settings | `gh api --method PATCH "repos/${REPO_SLUG}" -F has_issues=false` |
+| d | create a branch in `web-app` | `gh api --method POST "repos/${REPO_WEB_APP}/git/refs" -f ref=refs/heads/lab/00-drill` |
+
+Run them as the teammate without switching accounts:
+
+```bash
+export GH_TOKEN="$(gh auth token --user "$TEACHME")"
+```
+
+Then write one paragraph in `docs/onboarding/01-first-week.md` recording what
+each permission level could and could not do, and what surprised you.
+
+---
+
+## 5. Enable the repository features the labs use
 
 ```bash
 # Discussions (Lab 02)
 gh api --method PATCH "repos/${REPO_SLUG}" -F has_discussions=true
 
-# Dependabot (Lab 11)
+# Dependabot security alerts (Lab 11). This enables the vulnerability-alerts
+# feed only - Dependabot's *version update* pull requests come from
+# .github/dependabot.yml, which the kit already contains.
 gh api --method PUT "repos/${REPO_SLUG}/vulnerability-alerts"
 ```
 
-### 4.5 Personalise the templates
+---
+
+## 6. Personalise the templates
 
 One file in this repository has to name your organization literally, because a
 file committed to git cannot read a shell variable:
@@ -2174,7 +2312,7 @@ sed -i.bak "s|{{ORG_LOGIN}}|$ORG_LOGIN|g" .github/ISSUE_TEMPLATE/config.yml
 rm .github/ISSUE_TEMPLATE/config.yml.bak
 ```
 
-> `sed -i.bak`, not `sed -i` — GNU `sed` on Windows (Git Bash) cannot edit in
+> `sed -i.bak`, not `sed -i` — BSD `sed`, the one macOS ships, cannot edit in
 > place without the backup suffix. Delete the `.bak` afterwards.
 
 Check it worked:
@@ -2194,7 +2332,7 @@ git commit -m "chore: personalise issue template links for this environment"
 
 ---
 
-## 5. Probe what is actually available
+## 7. Probe what is actually available
 
 ```bash
 bash curriculum/scripts/probe-capabilities.sh
@@ -2206,7 +2344,7 @@ what a blog post says. Write it down; Lab 12 turns it into
 
 ---
 
-## 6. Optional — Codespaces
+## 8. Optional — Codespaces
 
 If you have GitHub Codespaces enabled on your account, this repository now has
 a `.devcontainer/`. Open a codespace and you get a provisioned Node 24
@@ -2217,7 +2355,7 @@ Free tier: 120 core hours per month on a personal account.
 
 ---
 
-## 7. Done — check your work
+## 9. Done — check your work
 
 ```bash
 bash curriculum/labs/00-setup/verify.sh
@@ -2229,15 +2367,7 @@ From here on, every command in this curriculum reads its target from
 `env.sh`. If you open a new terminal, run `source curriculum/scripts/env.sh`
 again before running a lab.
 
-<!-- produced-by: Lab 00 — setup -->
 ````
-
-> The `<!-- produced-by -->` footer on a `curriculum/` file is not required by
-> the convention (that convention applies to `docs/`). It is included here only
-> because the footer rule in `curriculum/scripts/check-docs.sh` scans `docs/`
-> only, and this file lives in `curriculum/`. Remove it to avoid confusion —
-> the `curriculum/` convention is the banner at the top.
-
 - [ ] **Step 4: Verify the devcontainer JSON is valid**
 
 Run:
@@ -2867,7 +2997,7 @@ Authoring the prose is the deliverable of each task.
 Scenario: *"You joined Northwind Trading this morning. IT gave you a GitHub account. The platform team handed you a repository and a wiki page nobody has updated since 2024. Get access to exactly the right things — no more, no less."*
 
 Tasks:
-1. Follow `curriculum/setup.md` sections 0–5. It is the runbook; this lab is the
+1. Follow `curriculum/setup.md` sections 0–9. It is the runbook; this lab is the
    checkpoint at the end of it.
 2. **Least-privilege drill.** Give the teammate `Triage` on `web-app` and `Push`
    on the lab repo. Then, *as the teammate*, attempt and record the outcome of:
@@ -4929,17 +5059,21 @@ Follow `curriculum/setup.md` §2. Verify each step with `gh api` before moving o
 
 - [ ] **Step 4: Transfer the repository**
 
-Follow `curriculum/setup.md` §3, then `git remote set-url`.
+Follow `curriculum/setup.md` §3 — it creates the sibling repositories and transfers
+this repository, and it ends with `git remote set-url`.
 
 - [ ] **Step 5: Enable Discussions and Dependabot**
 
-Follow `curriculum/setup.md` §4.
+Follow `curriculum/setup.md` §4 and §5 — the team grants and the repository
+features.
 
 - [ ] **Step 6: Run the capability probe and record the results**
 
 ```bash
 bash curriculum/scripts/probe-capabilities.sh
 ```
+
+(The probe is `curriculum/setup.md` §7.)
 
 Paste the table into `curriculum/enterprise-mapping.md`, replacing the
 placeholder section, and note every row that disagrees with the §8 matrix.

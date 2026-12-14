@@ -822,14 +822,17 @@ gh auth switch --user "$GITHUB_USER"
 GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review 42 --approve
 
 # 5. Make the teammate a member of the org and of team-core
-gh api --method PUT "orgs/${ORG_LOGIN}/members/${TEACHME}" --jq '.state'
+gh api --method PUT "orgs/${ORG_LOGIN}/memberships/${TEACHME}" --jq '.state'
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/memberships/${TEACHME}"
 ```
 
 ### Org provisioning
 
 ```bash
-gh api --method POST orgs -f "login=${ORG_LOGIN}" -f "profile_name=${ORG_LOGIN}"
+# Organization creation is NOT available on github.com: there is no POST /orgs in
+# the REST API. It is a browser flow - https://github.com/organizations/new
+# with the login ${ORG_LOGIN}. (On GHES, POST /admin/organizations exists but is
+# restricted to site administrators.)
 # teams
 gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-core   -f description='Core money logic'
 gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-platform -f description='Platform / APIs'
@@ -838,10 +841,11 @@ gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-web      -f descript
 gh repo create "${ORG_LOGIN}/platform-api" --public
 gh repo create "${ORG_LOGIN}/shared-lib"    --public
 gh repo create "${ORG_LOGIN}/web-app"       --public
-# grant each team access
-gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/pulls/${REPO_SLUG}" -f permission=push
-# transfer the lab repo in
+# transfer the lab repo in FIRST - the team grant below requires a repository
+# the organization already owns, or it returns 422
 gh api --method POST "repos/${GITHUB_USER}/xghcollab/transfer" -f "new_owner=${ORG_LOGIN}"
+# grant each team access (route is /teams/{slug}/repos/{owner}/{repo})
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/repos/${REPO_SLUG}" -f permission=push
 git remote set-url origin "https://github.com/${REPO_SLUG}.git"
 ```
 
