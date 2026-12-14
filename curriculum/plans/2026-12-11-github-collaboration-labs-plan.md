@@ -36,10 +36,10 @@ These apply to every task. Each task's steps implicitly include them.
 6. **No real credentials, ever.** The Lab 11 "secret" is a structurally valid but obviously fake Stripe-format key that the learner **types themselves** — it never appears literally in this document. It must not: this document is committed to a repository with secret-scanning push protection enabled, and a literal credential-shaped string here blocks the plan's own push. (It did, once; this plan was rewritten because of it.) The lab's success condition is that the push is **rejected**; if a push ever succeeds, the lab fails and the string must be removed immediately.
 7. **Every `gh` write is explicit about its target** — always pass `--repo "$REPO_SLUG"` or an explicit `repos/{owner}/{repo}` path. Never rely on an inferred default.
 8. **Verification scripts are idempotent** — running one twice yields the same result and never errors out on the second run. They assert **GitHub-side state**, not merely local file existence, and exit non-zero if any assertion fails.
-9. **No destructive git operations.** No `git push --force`, no `git reset --hard` on `main`, no history rewriting, no `git clean -fdx` on the working tree.
+9. **No destructive git operations.** No `git push --force`, no `git reset --hard` on `main`, no history rewriting, no `git clean -fdx` on the working tree. Demonstrating a *rejected* force-push is allowed and is taught in Lab 05 — the prohibition is on the operation succeeding, not on the attempt.
 10. **Git transport.** `git config http.version HTTP/1.1` must be set before any fetch/push (see Task 0.1). Without it, `git fetch` fails intermittently with `OpenSSL SSL_read: Connection was reset`.
 11. **Token scopes.** `gh` must be refreshed with the `project` and `admin:org` scopes before Lab 00: `gh auth refresh -s project,admin:org`. Verified needed: `gh project list` currently fails with `your authentication token is missing required scopes [read:project]`. The organization-administration calls (creating teams, inviting the teammate, granting team access, deleting the rehearsal organization) additionally require that you be the organization's **owner** — a scope alone is not sufficient.
-12. **Labels and branches are namespaced.** Issues carry `lab:NN`; branches are `lab/NN-slug`; milestones are `v1.4`. Cleanup is one script: `curriculum/scripts/reset.sh`.
+12. **Labels and branches are namespaced.** Issues carry `lab:NN`; milestones are `v1.4`; cleanup is one script: `curriculum/scripts/reset.sh`. *Learner* branches use a purpose prefix — `feat/…`, `fix/…`, `docs/…`, `chore/…`, `hotfix/…`, `lab/…` — which Lab 07 makes CI enforce. *Kit* branches (anything the curriculum itself creates) use `lab/NN-slug`.
 13. **No machine-specific or account-specific literals.** No absolute local path, no personal account handle and no fixed organization login appears anywhere in the kit. Local paths are derived at run time (`git rev-parse --show-toplevel`); GitHub identities come from `env.sh`; the static files that must name the organization carry a `{{ORG_LOGIN}}` placeholder that `setup.md` instantiates once. The kit is forked by other people: it must work for someone whose folder layout, account name and organization name are all different from the author's.
 
 ---
@@ -4627,7 +4627,7 @@ git commit -m "docs: add Lab 04 - code review from both sides"
 
 **Interfaces:**
 - Consumes: `gh api` rulesets and branch-protection endpoints
-- Produces: `.github/rulesets/main.json`, `.github/rulesets/hotfix.json`, `docs/runbooks/branch-policy.md`
+- Produces: `.github/rulesets/main.json`, `.github/rulesets/hotfix.json`, `.github/rulesets/main-branch-protection.json`, `curriculum/scripts/apply-rulesets.sh`, `docs/runbooks/branch-policy.md`
 
 - [ ] **Step 1: Write `README.md`**
 
@@ -4669,7 +4669,7 @@ Tasks:
         "name": "conventional-commits",
         "negate": false,
         "operator": "regex",
-        "pattern": "^(feat|fix|docs|style|refactor|perf|test|build|ci|chore)(\\(.+\\))?: .{1,72}$"
+        "pattern": "^(feat|fix|refs|docs|test|chore|perf|ci)(\\(.+\\))?: .{1,72}$"
       }
     }
   ]
@@ -4684,10 +4684,21 @@ Tasks:
 
 2. **Test each wall.**
    - `git push origin main` → rejected. Read the error; note the bypass hint.
-   - `git push --force origin main` → rejected.
-   - Delete a merged branch → rejected.
-   - `gh pr merge <n> --admin` → allowed. Note that admin bypass is *possible*
-     and *recorded*.
+   - Attempt `git push --force origin main` → rejected by the
+     `non_fast_forward` rule. (Attempt it on a scratch branch or in a
+     throwaway clone; do not run it against the lab repository.)
+   - Delete a merged branch → rejected — but only for the branches this
+     ruleset targets. The `deletion` rule is scoped to them, so deleting a
+     *feature* branch is blocked by neither this ruleset nor branch
+     protection. To delete the feature branch on merge, turn on the repository
+     setting instead:
+     `gh api --method PATCH repos/$REPO_SLUG -F delete_branch_on_merge=true`.
+   - `gh pr merge <n> --admin` → **still rejected.** A ruleset applies to
+     administrators too — there is no admin bypass on a ruleset. The only
+     exemptions are the actors you list in `bypass_actors`, and that list is
+     empty right now. Note the difference from classic branch protection,
+     which has an "include administrators" toggle: there, `--admin` *would*
+     bypass the gate, and the bypass would be recorded in the audit log.
    - Push a commit whose message does not match the pattern → rejected.
 
 3. **Restrict who can push.** Rulesets cannot express "only these actors may
@@ -4714,7 +4725,7 @@ Tasks:
    owned by a *GitHub Free organization*. A personal-account repo on the Free
    plan cannot do this. The org transfer in Lab 00 is what unlocked it.
 
-4. **Bypass lists.** Add the on-call account to the `main` ruleset's
+4. **Bypass lists.** Add the teammate (`$TEACHME`) to the `main` ruleset's
    `bypass_actors`, then exercise the bypass. Note the docs rule: *actors may
    only be added to bypass lists when the repository belongs to an
    organization*. Again, only possible because the repo is in the org. **Every
@@ -4779,8 +4790,18 @@ leave this policy behind".
    — `enforcement` must be `active` and the condition must include
    `~DEFAULT_BRANCH`."
 3. "The bypass list lives in the ruleset body:
-   `\"bypass_actors\": [{\"actor_id\": <team id>, \"actor_type\": \"Team\", \"bypass_mode\": \"always\"}]`.
-   Get the team id from `gh api orgs/$ORG/teams --jq '.[] | select(.slug==\"team-platform\") | .id'`."
+   `\"bypass_actors\": [{\"actor_id\": <user id>, \"actor_type\": \"User\", \"bypass_mode\": \"pull_request\"}]`.
+   Get the user's id from `gh api users/$TEACHME --jq .id`. Use `User`, not
+   `Team`: a team bypass grants the whole team direct push, which would
+   defeat the 'push to main → rejected' wall you are about to hit. Use
+   `bypass_mode: pull_request` so the bypass is a recorded merge rather than a
+   direct push."
+4. "Changing a ruleset is a read-modify-write, not a patch. `PUT
+   repos/$REPO_SLUG/rulesets/<id>` replaces the *whole* body, so fetch it
+   first: `gh api repos/$REPO_SLUG/rulesets/<id> > current.json`, edit
+   current.json, then `gh api --method PUT repos/$REPO_SLUG/rulesets/<id>
+   --input current.json`. Sending only the part you changed silently drops
+   the rules you did not mention."
 
 - [ ] **Step 3: Write `verify.sh`**
 
@@ -4796,10 +4817,12 @@ api() { gh api "$@" 2>/dev/null; }
 
 rulesets="$(api "repos/${REPO_SLUG}/rulesets")"
 
-if [ "$(printf '%s' "$rulesets" | jq 'length')" -ge 2 ]; then
-  ok "at least two rulesets exist"
+main_targets="$(printf '%s' "$rulesets" | jq -r '[.[] | select(.target == "branch") | select((.conditions.ref_name.include // []) | any(. == "refs/heads/main" or . == "~DEFAULT_BRANCH"))] | length' 2>/dev/null)"
+hotfix_targets="$(printf '%s' "$rulesets" | jq -r '[.[] | select(.target == "branch") | select((.conditions.ref_name.include // []) | any(. == "hotfix/**"))] | length' 2>/dev/null)"
+if [ "${main_targets:-0}" -ge 1 ] && [ "${hotfix_targets:-0}" -ge 1 ]; then
+  ok "a ruleset targets the default branch and one targets hotfix/**"
 else
-  bad "at least two rulesets exist" ">= 2" "$(printf '%s' "$rulesets" | jq 'length')"
+  bad "rulesets target the default branch and hotfix/**" ">= 1 each" "main=${main_targets:-0} hotfix=${hotfix_targets:-0}"
 fi
 
 # A ruleset targeting the default branch (either literal or the ~DEFAULT_BRANCH alias)
@@ -4892,11 +4915,21 @@ Also: there's a test that fails only sometimes, and it has been eroding trust in
 
 Tasks:
 1. Extend `.github/workflows/ci.yml` into the full pipeline:
-   - a **matrix** over Node 24 and Node 22
+   - a **matrix** over Node 24 and Node 22 — but with a **static job name**.
+     GitHub reports a matrix job's check as `<job> (<values>)`, so a matrix leg
+     named `verify` reports `verify (24)`, and the ruleset's required context
+     `verify` then matches nothing: the pull request sits at "Expected —
+     Waiting for status to be reported" forever. Give the job a static
+     `name: verify` and let the matrix vary underneath it.
    - **coverage** with the thresholds from `vitest.config.ts`
-   - `pnpm audit --audit-level=high`
+   - `pnpm audit --audit-level=high`, tolerating the one advisory the seed
+     plants on purpose (GHSA-xvch-5gv4-984h, `minimist@1.2.5`) — it is
+     deliberately old so Lab 11 has a Dependabot pull request to open. Exclude
+     that advisory by id; every other advisory must still fail the gate.
    - a secret scan step (`gitleaks` or `trufflesecurity/trufflehog`)
    - a **job summary** step using `GITHUB_STEP_SUMMARY`
+   - a **commitlint** step — Lab 01 tells the learner the message "will be
+     enforced twice … by commitlint in CI from Lab 06", so CI has to run it
    Give the jobs stable names — the merge gate refers to them by name.
 2. **Break it on purpose.** Add a failing test, and a flaky test (one that
    depends on `Math.random()` or on timing). Open a PR. Watch the checks go red.
@@ -4968,15 +5001,21 @@ ci_content="$(api "repos/${REPO_SLUG}/contents/.github/workflows/ci.yml?ref=main
 
 if [ -n "$ci_content" ]; then
   ok ".github/workflows/ci.yml exists on main"
-  for needle in "matrix:" "coverage" "audit" "gitleaks"; do
+  for needle in "matrix:" "coverage" "audit"; do
     check_contains "ci.yml contains '${needle}'" "$needle" "$ci_content"
   done
+  if printf '%s' "$ci_content" | grep -qE "gitleaks|trufflehog"; then
+    ok "ci.yml contains a secret-scan step"
+  else
+    bad "ci.yml contains a secret-scan step" "gitleaks or trufflehog" "(neither found)"
+  fi
+  check_contains "ci.yml runs commitlint" "commitlint" "$ci_content"
 else
   bad ".github/workflows/ci.yml exists on main" "the file" "(not found)"
 fi
 
 # 2. The ruleset requires the CI contexts
-rs_body="$(api "repos/${REPO_SLUG}/rulesets" | jq -r '.[] | select(.target == "branch") | .id' | head -1)"
+rs_body="$(api "repos/${REPO_SLUG}/rulesets" | jq -r '[.[] | select(.target == "branch") | select((.conditions.ref_name.include // []) | any(. == "refs/heads/main" or . == "~DEFAULT_BRANCH"))] | .[0].id // empty')"
 if [ -n "$rs_body" ]; then
   contexts="$(api "repos/${REPO_SLUG}/rulesets/${rs_body}" \
     | jq -r '[.rules[]? | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] | join(",")')"
@@ -5064,13 +5103,20 @@ Tasks:
    team's code when they are also the PR author. Write a `codeowner-approval`
    CI job that:
    - parses `.github/CODEOWNERS`,
-   - computes which paths the PR touched (via `github.event.pull_request.changed_files` or the files API),
+   - computes which paths the PR touched, via the files API:
+     `gh api repos/$REPO_SLUG/pulls/<n>/files --jq '.[].filename'`.
+     (`github.event.pull_request.changed_files` is a *count*, not a list.)
    - fails unless an approving review came from an owner **who is not the PR author**.
    This is a real production pattern, not a workaround — teams need it even on
    Enterprise, because the platform rule is about *paths*, not about
    *independence of review*.
 5. **Also enforce a branch naming convention**, with the same technique: a job
-   that checks the head branch name matches `^(feat|fix|docs|chore)/[a-z0-9-]+$`.
+   that checks the head branch name matches
+   `^(feat|fix|docs|chore|hotfix|lab)/[a-z0-9-]+$`. The `hotfix` and `lab`
+   prefixes are not optional: Lab 09 creates a `hotfix/…` branch, and the
+   kit's own branches are `lab/NN-slug`. A regex that rejects them fails the
+   kit's own pull requests — and if this job is a required status check, the
+   hotfix pull request cannot merge even with a bypass.
 6. **Produce the artifact.** Write `docs/runbooks/code-ownership.md`: the map,
    who to ask, how to request an exception, and why the "not the author" rule
    exists. End with `<!-- produced-by: Lab 07 — ownership-codeowners -->`.
@@ -5084,8 +5130,12 @@ What this solves: *Enforceability + Traceability.* "The core team owns this"
 becomes an enforceable rule instead of a Slack message; and every PR names its
 accountable owners.
 
-Enterprise reality: code-owner *enforcement* inside rulesets is a paid feature.
-On Free and Team you get auto-requesting only — which is exactly why the
+Enterprise reality: there are two different things here, and only one of them
+is paid. The **branch-protection** sub-setting "Require review from Code
+Owners" is available on public repositories on the Free plan — that is what
+step 3 turns on. The **ruleset** rule `pull_request.require_code_owner_review`
+is the paid variant. On Free and Team, rulesets give you auto-requesting only
+— which is exactly why the
 self-built CI check is worth writing.
 
 - [ ] **Step 2: Write `hints.md`**
@@ -5209,8 +5259,7 @@ Tasks:
      deployment_branch_policy: {
        protected_branches: false,
        custom_branch_policies: true
-     },
-     custom_branch_policies: [{ name: "main", type: "branch" }]
+     }
    }' > .github/environments/production.json
    ```
    The resulting file is:
@@ -5222,16 +5271,27 @@ Tasks:
      "deployment_branch_policy": {
        "protected_branches": false,
        "custom_branch_policies": true
-     },
-     "custom_branch_policies": [{ "name": "main", "type": "branch" }]
+     }
    }
    ```
    (The `id` above is an example shape — the real value comes from the `jq`
    command.) Note that environment protection rules are available for
    **public** repositories on the Free plan — this is the one enterprise gate
    you can actually pull the lever on for free.
+
+   The branch policy itself is a **separate endpoint**. `deployment_branch_policy`
+   is an object of two booleans; the *names* are created by:
+   ```bash
+   gh api --method POST repos/$REPO_SLUG/environments/production/deployment-branch-policies \
+     -f name=main -f type=branch
+   ```
+   and read back with:
+   `gh api repos/$REPO_SLUG/environments/production/deployment-branch-policies --jq '.branch_policies[].name'`.
 3. Deploy to staging; watch the deployment appear in the environment's
-   deployment history (`gh api repos/$REPO_SLUG/deployments`).
+   deployment history (`gh api repos/$REPO_SLUG/deployments`). The deploy job
+   must carry `environment: staging` — only a job with an `environment:` key
+   produces a deployment object at all, and without it the verifier fails for a
+   reason this lab never explains.
 4. Trigger the production deployment. **The workflow pauses**, waiting for a
    reviewer. Observe the pending deployment, then approve it as the teammate.
    Watch it complete.
@@ -5240,15 +5300,18 @@ Tasks:
    "no accidental release" lesson, experienced rather than described.
 6. Publish a **GitHub Release** with auto-generated notes:
    `gh release create v0.1.0 --generate-notes --title "v0.1.0"`.
-7. **Plant the flaw.** Add a hardcoded credential to the config fallback in
-   `src/infra/config.ts`:
+7. **Plant the flaw.** On a **scratch branch — not `main`** — add a hardcoded
+   credential to the config fallback in `src/infra/config.ts`:
+   ```bash
+   git switch -c lab/08-plant-secret
+   ```
    ```ts
    // Legacy fallback — still referenced by the billing job.
    const LEGACY_API_KEY = 'sk_live_<REPLACE_WITH_32_RANDOM_CHARACTERS>';
    ```
    Replace the placeholder with **32 random letters and digits**, typed as
-   **one continuous string literal** — for example `TESTONLY` followed by 24
-   digits, so it is obviously fake to a human reader.
+   **one continuous string literal** — for example `TESTONLY` followed by 23
+   digits (9 + 23 = 32), so it is obviously fake to a human reader.
 
    Two details that matter:
 
@@ -5261,7 +5324,11 @@ Tasks:
      of the commit, so `'sk_live_' + 'abc…'` would *not* be caught and the lab
      would demonstrate nothing. Write it as a single string.
 
-   Commit it, but **do not push it yet** — Lab 11 handles that.
+   Commit it, but **do not push it yet** — Lab 11 handles that. `main` must
+   stay clean: an unpushed secret commit is still an ancestor of `main`, so
+   every later push that carries it is blocked by push protection — including
+   Lab 09's hotfix branch and Lab 10's push. The learner would hit a
+   "secret detected" block in Lab 09, before the lab where it is the lesson.
 8. **Produce the artifact.** Write `docs/runbooks/release.md` — the release
    runbook a 2am on-call person follows. End with
    `<!-- produced-by: Lab 08 — release-environments -->`.
@@ -5320,7 +5387,7 @@ else
   bad "production requires at least one reviewer" ">= 1" "${reviewers:-0}"
 fi
 
-policy="$(printf '%s' "$prod" | jq -r '.deployment_branch_policy.custom_branch_policies // [] | map(.name) | join(",")')"
+policy="$(api "repos/${REPO_SLUG}/environments/production/deployment-branch-policies" | jq -r '.branch_policies[]?.name' | tr '\n' ',')"
 check_contains "production restricts deployments to main" "main" "$policy"
 
 # 3. A production deployment succeeded
