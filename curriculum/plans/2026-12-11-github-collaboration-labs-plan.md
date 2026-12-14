@@ -2204,7 +2204,7 @@ fixed name could only ever belong to one person.
 Source the environment file to resolve them:
 
 ```bash
-source curriculum/scripts/env.sh
+source curriculum/scripts/env.sh || echo "env.sh failed - fix the error it printed before continuing"
 ```
 
 It sets these, and you can override any of them by exporting first:
@@ -2646,7 +2646,8 @@ All assertions must pass before you start Lab 01.
 
 From here on, every command in this curriculum reads its target from
 `env.sh`. If you open a new terminal, run `source curriculum/scripts/env.sh`
-again before running a lab.
+again before running a lab — and if it prints an error, fix that first. Every
+lab reads the organization and repository names from it.
 
 ````
 - [ ] **Step 4: Verify the devcontainer JSON is valid**
@@ -3733,7 +3734,7 @@ accounts, your PR will sit at "Expected — Waiting for review".
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 # … assertions using ok / bad / check / check_contains …
 
@@ -3839,7 +3840,7 @@ Three levels:
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -4029,7 +4030,7 @@ The file opens with the training banner:
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -4224,7 +4225,7 @@ The file opens with the training banner:
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -4321,7 +4322,7 @@ git commit -m "docs: add Lab 02 - triage and discuss"
 
 **Interfaces:**
 - Consumes: `gh` with the `project` scope (see `curriculum/setup.md` §0.3)
-- Produces: a Projects v2 board named `Northwind — Sprint 1` with `Status`, `Iteration` and `Estimate` fields
+- Produces: a Projects v2 board named `Northwind — Sprint 1` with `Status`, `Iteration` and `Estimate` fields, and at least one card moved to `Done` by the board's own automation
 
 - [ ] **Step 1: Write `README.md`**
 
@@ -4361,14 +4362,44 @@ Tasks:
 5. Move items between iterations; set the second iteration's dates to a sprint.
 6. Build a **view** filtered to `Iteration = Sprint 1 AND Status ≠ Done`, sorted
    by `Estimate`. Note that views are configured in the web UI, not the CLI.
-7. Set `Status` to `Done` for the item whose PR was merged, and observe what
-   changes on the board.
+7. **Automate the status transition.** A board you update by hand is a
+   spreadsheet with extra steps. Open the project's **Workflows** menu
+   (⋯ → **Workflows**). GitHub switched two workflows on when the board was
+   created, and they are already running:
+
+   | Workflow | Trigger | What it does |
+   |---|---|---|
+   | **Item closed** | an issue or pull request in the project is closed | sets `Status` to `Done` |
+   | **Pull request merged** | a pull request in the project is merged | sets `Status` to `Done` |
+
+   The workflows move the **built-in `Status` field**. If you took the
+   `Stage` route in task 4, the built-in `Status` is still on the card —
+   watch that one move.
+
+   **Make one fire.** Open a throwaway issue — *"Automation demo"* — add it to
+   the board, and then close it. Do **not** drag the card: watch `Status`
+   change to `Done` by itself. That is the automation doing your job, and it
+   is the thing a board is for.
+
+   **Then look at where a team would change it.** Open **Workflows → Item
+   closed → Edit** and see what the workflow lets you configure — the
+   `Status` value it sets. If it offers a different option, point it at
+   `In Review` and save it; the next item you close lands in `In Review`
+   instead of `Done`. That single setting is where a team encodes what
+   "finished" means to them.
+
+   The merge-triggered workflow behaves the same way: put a pull request on
+   the board *before* you merge it, and the card moves on the merge. The
+   third route — a workflow you write that calls the Projects GraphQL API —
+   is Lab 06's material. `gh project` has no REST endpoint, so anything you
+   write there will be GraphQL.
 8. Save the board URL. Note that it is per-project, not per-repository.
 
 Success criteria: the project exists under the organization; it has a
 single-select field carrying the four options (`Status`, edited in the web UI,
 or the `Stage` field you created), an `Iteration` field, and an `Estimate`
-field; at least one item is on the board.
+field; at least one item is on the board; and at least one card carries
+`Status` = `Done`, put there by the workflow rather than by your hand.
 
 What this solves: *Visibility.* "Who is doing what, by when" without asking in
 standup — and the board is *derived* from issues and PRs, so it cannot drift out
@@ -4399,6 +4430,12 @@ The file opens with the training banner:
    IDs you need for `item-edit --field-id`, and the options of the built-in
    `Status` field — that is the field to edit in the web UI if you want to add
    `In Review`."
+4. "The automation is already on. Open the project's ⋮ menu → **Workflows**:
+   GitHub switches on **Item closed** and **Pull request merged** when a board
+   is created, and both set `Status` to `Done`. You do not have to configure
+   anything — you have to *watch* it: add an issue to the board, close the
+   issue, and the card moves on its own. The verifier reads the card's status
+   back off the board, so it sees the same thing you do."
 
 - [ ] **Step 3: Write `verify.sh`**
 
@@ -4408,7 +4445,7 @@ The file opens with the training banner:
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -4456,6 +4493,17 @@ if [ "${item_count:-0}" -ge 1 ]; then
   ok "the board has at least one item"
 else
   bad "the board has at least one item" ">= 1" "${item_count:-0}"
+fi
+
+# The board's own automation must have moved a card: GitHub enables the
+# built-in "Item closed" workflow when a project is created, and it sets the
+# built-in Status field to Done when an issue in the project is closed. The
+# JSON key is the field name in camelCase, so "Status" becomes "status".
+done_cards="$(printf '%s' "$items" | jq -r '[.items[]? | select(((.status // "") | ascii_downcase) == "done")] | length')"
+if [ "${done_cards:-0}" -ge 1 ]; then
+  ok "a card was moved to Done by the board's automation"
+else
+  bad "a card was moved to Done by the board's automation" ">= 1 card with Status = Done" "${done_cards:-0}"
 fi
 
 finish "Lab 03"
@@ -4575,7 +4623,7 @@ The file opens with the training banner:
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -4832,7 +4880,7 @@ leave this policy behind".
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -5014,7 +5062,7 @@ and required workflows in rulesets.
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -5184,7 +5232,7 @@ self-built CI check is worth writing.
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -5387,7 +5435,7 @@ approved the production deploy at 3am".
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -5536,7 +5584,7 @@ and strict where it must be strict.
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -5689,7 +5737,7 @@ the shared-package publish are both real on the Free plan.
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -5895,7 +5943,7 @@ protection on private repositories, immutable releases and artifact attestations
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -6072,7 +6120,7 @@ enterprises buy the platform feature to get this reliably.
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../scripts/verify-harness.sh"
-source "${SCRIPT_DIR}/../../scripts/env.sh"
+source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
@@ -6258,7 +6306,7 @@ Go to <https://github.com/organizations/new> and create it, with the login
 exactly `$REHEARSAL_ORG`. Then verify:
 
 ```bash
-source curriculum/scripts/env.sh
+source curriculum/scripts/env.sh || exit 1
 gh api "orgs/${REHEARSAL_ORG}" --jq .login
 ```
 
@@ -6320,7 +6368,7 @@ touched and no lab artefact can end up in the learner's history:
 git clone "https://github.com/${REHEARSAL_ORG}/xghcollab.git" ../xghcollab-rehearsal
 cd ../xghcollab-rehearsal
 export XGH_TIER=rehearsal
-source curriculum/scripts/env.sh
+source curriculum/scripts/env.sh || exit 1
 echo "$XGH_TIER -> $ORG_LOGIN / $REPO_SLUG"
 ```
 
@@ -6407,7 +6455,7 @@ is not a check.
 
 | # | Criterion | How to check |
 |---|---|---|
-| 1 | `verify-all.sh` passes for all 12 labs after a clean run from Lab 00 | Step 1 |
+| 1 | `verify-all.sh` passes for all 13 labs (Lab 00 through Lab 12) after a clean run from Lab 00 | Step 1 |
 | 2 | Every lab README has scenario, tasks, exact commands, success criteria, "What this solves", "Enterprise reality", and a "Resume point" SHA | `for f in curriculum/labs/*/README.md; do for h in "## What you will practise" "## Tasks" "## Success criteria" "## What this solves" "## Enterprise reality" "## Resume point"; do grep -qF "$h" "$f" \|\| echo "MISSING $h in $f"; done; done` — expect no output |
 | 3 | Every lab has a `hints.md` with three levels and a `verify.sh` with non-empty assertions | `for f in curriculum/labs/*/hints.md; do [ "$(grep -cE '^[0-9]+\. ' "$f")" -ge 3 ] \|\| echo "FEW LEVELS $f"; done`; `for f in curriculum/labs/*/verify.sh; do grep -qE '(^|[[:space:]])(ok|check|check_contains) ' "$f" \|\| echo "NO ASSERTIONS $f"; done` — expect no output |
 | 4 | `enterprise-mapping.md` exists, is probe-verified, and records the three corrections | `grep -qF "Org-wide rulesets are Team/Enterprise" curriculum/enterprise-mapping.md`; `grep -qF "Required code-owner review is available on public repos on Free" curriculum/enterprise-mapping.md`; `grep -qF "Branch push restrictions and ruleset bypass lists require an org-owned repo" curriculum/enterprise-mapping.md`; `grep -qF "https://docs.github.com" curriculum/enterprise-mapping.md` |

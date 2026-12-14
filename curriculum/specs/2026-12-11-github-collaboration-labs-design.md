@@ -367,8 +367,11 @@ asking anyone.
 3. Create two iterations; move items between them; set the second iteration's dates to a sprint.
 4. Build a **view** filtered to "Iteration = Sprint 1 AND Status ≠ Done"; sort by Estimate.
 5. **Automate the status transition**: make the board's `Status` field update automatically when a
-   linked PR is merged (or implement it as a workflow the learner triggers). Observe what the
-   board does when you merge the PR from Lab 01.
+   linked item closes (or implement it as a workflow the learner triggers). GitHub turns two
+   built-in workflows on when a board is created — **Item closed** and **Pull request merged** —
+   and both set `Status` to `Done`; the learner watches one fire rather than dragging the card.
+   (This replaced an earlier instruction to "observe what the board does when you merge the PR from
+   Lab 01": Lab 01's PR is merged in Lab 01, so there is no merge left to observe.)
 6. Save the board's URL. Note it is per-project, not per-repo.
 
 **What this solves.** *Visibility.* "Who's doing what, by when" without asking in standup — and
@@ -934,7 +937,7 @@ Each `labs/NN-*/verify.sh` asserts **GitHub-side state** via `gh api`. Examples 
 
 - Lab 00: the org exists; the 3 teams exist; the teammate is a member of `team-core`; the lab repo
   lives in the org; `gh auth status` lists both accounts.
-- Lab 05: a ruleset exists on the repo; it targets `refs/heads/main`; it has a `required_pull_request`
+- Lab 05: a ruleset exists on the repo; it targets `refs/heads/main`; it has a `pull_request`
   rule; it has a `required_status_checks` rule.
 - Lab 07: `CODEOWNERS` exists and parses; a PR touching `/src/domain/` requested the expected
   reviewers.
@@ -990,6 +993,9 @@ is the training?" — and it doubles as provenance practice, which enterprises g
   Corepack. `pnpm-lock.yaml` is committed and CI runs `--frozen-lockfile`.
 - **`act` on Windows** needs Docker Desktop and has path-mapping caveats; the labs use it for
   debugging, never as the only path.
+- **Ruleset rule types.** The rulesets API's pull-request rule is `pull_request`. There is no
+  `required_pull_request` type — an earlier draft of this spec used that name, and it was
+  corrected on 2026-12-14. The plan was right about this all along.
 - **CI minutes** are unlimited on a public repo, so labs can be re-run freely.
 - **Windows Defender / long paths** — keep the repo path short; the current path is fine.
 
