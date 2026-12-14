@@ -399,7 +399,10 @@ in the org — the actual answer to "our four teams each have their own board".
 5. **Learn the rule.** Try `gh pr review 42 --approve` as the author — GitHub rejects it. Read the
    error. Explain in one sentence why the platform enforces this and what that implies for a team
    of one.
-6. **Learn the escape hatch.** As repo admin, `gh pr merge 42 --admin`. Note the bypass entry that
+6. **Learn the escape hatch.** As repo admin, `gh pr merge 42 --admin` — under
+   classic branch protection this works and is recorded; under a ruleset (Lab
+   05) it is refused, and only an actor listed in `bypass_actors` may merge.
+   Note the bypass entry that
    appears in the audit trail. You will hunt for it in Lab 12.
 
 **What this solves.** *Enforceability.* Review becomes a gate with a state machine, not a favor
@@ -426,7 +429,10 @@ that impossible.
    - `git push origin main` → rejected. Read the error; note the bypass hint.
    - `git push --force origin main` → rejected.
    - Delete a merged branch → rejected.
-   - `gh pr merge --admin` → allowed. Note that admin bypass is *possible* and *recorded*.
+   - `gh pr merge --admin` → **rejected.** Rulesets apply to administrators too;
+     the only exemption is an explicit `bypass_actors` entry. Classic branch
+     protection has an "include administrators" toggle, and there `--admin` *is*
+     allowed — and recorded.
 4. **Restrict who can push.** Enable "restrict who can push to matching branches" so only
    `team-platform` may push to `main`. Then try to push as the teammate (who is in `team-core`
    only) → rejected. **Notice why this works at all:** push restrictions are available in public

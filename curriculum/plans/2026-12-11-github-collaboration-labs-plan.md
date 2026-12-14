@@ -748,9 +748,8 @@ git commit -m "docs: state the portability contract for forks and other machines
 ```bash
 # Run from the repository root — the directory that holds package.json.
 # From anywhere inside the clone, find it with: git rev-parse --show-toplevel
-pnpm init
 pnpm add -D typescript@^5 vitest@^3 @vitest/coverage-v8@^3 eslint@^9 @eslint/js@^9 typescript-eslint@^8 \
-  prettier@^3 eslint-config-prettier@^10 eslint-plugin-prettier@^5 @types/node@^24 \
+  prettier@^3 eslint-config-prettier@^10 @types/node@^24 \
   @commitlint/cli@^19 @commitlint/config-conventional@^19
 ```
 
@@ -875,7 +874,7 @@ export default tseslint.config(
 
 > `no-console: 'error'` is deliberate: Lab 11's Semgrep exercise needs a rule the native scanners do not cover, and this is the seed for it.
 
-- [ ] **Step 7: Write `.prettierrc.json`, `.prettierignore`, `pnpm-workspace.yaml`, `.npmrc`, `commitlint.config.js`**
+- [ ] **Step 7: Write `.prettierrc.json`, `.prettierignore`, `.npmrc`, `commitlint.config.js`**
 
 `.prettierrc.json`:
 ```json
@@ -2101,9 +2100,16 @@ updates:
 
 Run:
 ```bash
-pnpm dlx actionlint
+actionlint
 ```
-Expected: no output. If `actionlint` reports the `on:` key as a problem, it is misreading YAML 1.1 booleans; add `.github/actionlint.yaml` with `self-hosted-runner: false` — no. If it still complains, the known workaround is to quote the value: `on:` → keep as is and ignore the `on` boolean warning, which is a known actionlint/YAML-1.1 false positive.
+Expected: no output.
+
+> `actionlint` is **not** something you can run with `pnpm dlx`. The npm
+> package of that name is an unmaintained wasm build with no `bin` field, so
+> `pnpm dlx actionlint` fails with "No binaries found". Install the real one —
+> `go install github.com/rhysd/actionlint/cmd/actionlint@latest`, the same
+> command the toolchain table gives — or run it in Docker:
+> `docker run --rm -v "$PWD:/repo" rhysd/actionlint:latest`.
 
 - [ ] **Step 9: Commit**
 
@@ -2154,7 +2160,11 @@ git commit -m "ci: add issue forms, PR template and baseline CI workflow"
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
-corepack enable
+# No `corepack enable` here. The node image installs node under root-owned
+# /usr/local with no shims baked in, so the unprivileged `node` user this
+# script runs as cannot write them - `corepack enable` fails with EACCES and
+# aborts the script before the install, leaving the codespace with no
+# dependencies and a red post-create log. The image ships a pnpm shim already.
 pnpm install --frozen-lockfile
 echo "orders-api ready. Run: pnpm verify"
 ```
@@ -4957,7 +4967,8 @@ Tasks:
    ```
    Note the Windows/Docker path-mapping caveats. `act` is for *debugging*; CI
    remains the source of truth.
-7. **Lint the workflow itself.** `pnpm dlx actionlint` — fix what it finds. Then
+7. **Lint the workflow itself.** `actionlint` — see the toolchain table for how to
+   install it; the npm package of that name has no binary. Fix what it finds. Then
    `uvx zizmor .github/workflows/` (or `pip install zizmor` then `zizmor`) —
    fix the security findings, notably unpinned actions. Pin third-party actions
    to a commit SHA.
