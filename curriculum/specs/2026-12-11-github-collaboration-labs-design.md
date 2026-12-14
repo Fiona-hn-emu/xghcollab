@@ -305,7 +305,7 @@ Your manual `gh api` calls are the stand-in.
 **Tasks.**
 1. From `.github/ISSUE_TEMPLATE/feature_request.yml`, open an issue as the PM. Fill it properly;
    note how the template's fields differ from a blank issue.
-2. Label it (`feature`), assign it to yourself, comment with your implementation plan.
+2. Label it (`enhancement`), assign it to yourself, comment with your implementation plan.
 3. `git switch -c feat/42-export-report` off `main`. Commit with a **conventional commit**
    message. This will be enforced twice before you are done: locally by `commitlint` in CI from
    Lab 06, and by the *platform itself* from Lab 05, via a commit-message ruleset that rejects

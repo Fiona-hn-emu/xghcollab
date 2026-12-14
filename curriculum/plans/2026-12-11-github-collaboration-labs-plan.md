@@ -2954,10 +2954,10 @@ git commit -m "docs: add enterprise feature mapping and toolchain reference"
 **Interfaces:**
 - Consumes: `curriculum/scripts/env.sh`
 - Produces:
-  - `verify-harness.sh` — exports `ok`, `bad`, `check`, `check_eq`, `note`, `finish`, and the counters `$VERIFY_PASSED` / `$VERIFY_FAILED`
-  - `audit-trail.sh` — prints a table of PRs, reviewers, merges, deployments and rule bypasses; `--format json` emits JSON
-  - `reset.sh` — closes `lab:*` issues, deletes `lab/*` branches, deletes `lab:*` labels, deletes lab milestones, deletes the lab project, removes lab rulesets and environments
-  - `verify-all.sh` — runs every lab's `verify.sh` in order, prints a summary, exits non-zero if any lab fails
+  - `verify-harness.sh` — exports `ok`, `bad`, `check`, `check_contains`, `finish`, and the counters `$VERIFY_PASSED` / `$VERIFY_FAILED`
+  - `audit-trail.sh` — prints a table of merged pull requests, reviews, commits, deployments, workflow runs, rulesets and rule bypass candidates; `--since 90d` filters the window, `--format json` emits one JSON document, and the script exits non-zero if a section cannot be read
+  - `reset.sh` — closes the `lab:*` issues, deletes the lab branches (`feat/`, `fix/`, `docs/`, `chore/`, `hotfix/`, `lab/`), deletes the `lab:*` labels, deletes the `v1.4` milestone, deletes the lab project, and removes the lab rulesets (`main-protection`, `hotfix-track`) and lab environments (`staging`, `production`) — after a confirmation, or immediately with `--yes`
+  - `verify-all.sh` — runs every lab's `verify.sh` in order from the repository root, prints a summary, exits non-zero if any lab fails
 
 - [ ] **Step 1: Write `curriculum/scripts/verify-harness.sh`**
 
@@ -2986,10 +2986,17 @@ check() {
 }
 
 # check_contains <description> <needle> <haystack>
+# An empty needle matches every haystack, so an assertion whose needle failed to
+# compute would report PASS. An assertion that asserts nothing is worse than a
+# missing one, so an empty needle is a failure in its own right.
 check_contains() {
+  if [ -z "$2" ]; then
+    bad "$1" "a non-empty needle" "(the needle was empty)"
+    return 1
+  fi
   case "$3" in
     *"$2"*) ok "$1" ;;
-    *)      bad "$1" "contains: $2" "$3" ;;
+    *)      bad "$1" "contains: $2" "$3"; return 1 ;;
   esac
 }
 
@@ -3006,75 +3013,253 @@ finish() {
 # 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
 # Reconstructs the audit trail from the public API.
 # Usage: audit-trail.sh [--format text|json] [--since 90d]
+#
+# Sections: merged pull requests, reviews per pull request, commits that reached
+# the default branch, deployments, workflow runs, rulesets in force, and rule
+# bypass candidates.
+#
+# A bypass is inferred from a merge that carries no approving review: there is
+# no bypass-events endpoint on the Free plan, so the absence of an approving
+# review is the signal an --admin merge leaves behind. Lab 12 extends this
+# script with path filtering and per-rule attribution; the --since window and
+# the bypass heuristic seeded here are its starting point.
+#
+# Every section is read from the API. If a section cannot be read — no token,
+# a missing scope, an unreachable repository — the failure is counted and the
+# script exits non-zero, so a broken environment can never look like an empty
+# audit trail.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./env.sh
-source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/env.sh" || exit 1
 
 FORMAT="text"
 SINCE="90d"
 while [ $# -gt 0 ]; do
   case "$1" in
-    --format) FORMAT="$2"; shift 2 ;;
-    --since)  SINCE="$2";  shift 2 ;;
+    --format)
+      [ $# -ge 2 ] || { echo "--format needs a value (text or json)" >&2; exit 2; }
+      FORMAT="$2"; shift 2 ;;
+    --since)
+      [ $# -ge 2 ] || { echo "--since needs a value (for example 90d)" >&2; exit 2; }
+      SINCE="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-api() { gh api "$@" 2>/dev/null; }
+case "$FORMAT" in
+  text|json) ;;
+  *) echo "unknown --format: $FORMAT (use text or json)" >&2; exit 2 ;;
+esac
 
-merged_prs="$(api "repos/${REPO_SLUG}/pulls?state=closed&per_page=100" \
-  | jq -r '.[] | select(.merged_at != null) | [.number, .title, .user.login, .merged_at, .merged_by.login // "-"] | @tsv')"
+# --since takes a window (90d, 12w, 6m) and becomes an ISO-8601 cutoff. The
+# cutoff is passed to the API as `since=` on the endpoints that support it, and
+# applied locally to the pull-request list, whose endpoint does not filter on
+# `since` itself.
+SINCE_DAYS=""
+case "$SINCE" in
+  *d) SINCE_DAYS="${SINCE%d}" ;;
+  *w) SINCE_DAYS=$(( ${SINCE%w} * 7 )) ;;
+  *m) SINCE_DAYS=$(( ${SINCE%m} * 30 )) ;;
+esac
+case "$SINCE_DAYS" in
+  ''|*[!0-9]*)
+    echo "unknown --since window: $SINCE (use 90d, 12w or 6m)" >&2
+    exit 2 ;;
+esac
+SINCE_ISO="$(jq -nr --argjson days "$SINCE_DAYS" '(now - ($days * 86400)) | floor | todate')"
 
-echo "=== Merged pull requests ==="
-printf '%-6s %-52s %-16s %-22s %s\n' "PR" "TITLE" "AUTHOR" "MERGED AT" "MERGED BY"
-printf '%s\n' "$merged_prs" | awk -F'\t' 'NF>=4 {printf "%-6s %-52s %-16s %-22s %s\n", $1, substr($2,1,52), $3, $4, $5}'
+FAILED_SECTIONS=0
+FAILED_NAMES=""
 
-echo
-echo "=== Reviews per pull request ==="
-printf '%s\n' "$merged_prs" | awk -F'\t' 'NF>=1 {print $1}' | while read -r pr; do
-  [ -z "$pr" ] && continue
-  reviews="$(api "repos/${REPO_SLUG}/pulls/${pr}/reviews" \
-    | jq -r '.[] | "\(.state)\t\(.user.login)\t\(.submitted_at)"' | tr '\n' ' ')"
-  [ -n "$reviews" ] && printf 'PR #%s: %s\n' "$pr" "$reviews"
+# api_pages <endpoint> — every page of a REST endpoint, wrapped in an outer
+# JSON array. gh api --paginate --slurp is what makes one jq pass see all of
+# the pages instead of only the first hundred.
+api_pages() {
+  gh api --paginate --slurp "$1" 2>/dev/null
+}
+
+# fetch <name> <endpoint> <variable> <jq-filter> [jq arguments...]
+# Reads one section of the audit trail into <variable>. A read that fails is
+# counted and leaves the variable empty, so the failure is visible in the
+# output and in the exit status.
+fetch() {
+  local name="$1" endpoint="$2" variable="$3" filter="$4"
+  shift 4
+  local pages="" value=""
+  if ! pages="$(api_pages "$endpoint")"; then
+    printf 'audit-trail.sh: could not read %s (%s)\n' "$name" "$endpoint" >&2
+    FAILED_SECTIONS=$((FAILED_SECTIONS + 1))
+    FAILED_NAMES="${FAILED_NAMES} ${name}"
+    printf -v "$variable" '%s' '[]'
+    return 1
+  fi
+  if ! value="$(printf '%s' "$pages" | jq "$@" "$filter")"; then
+    printf 'audit-trail.sh: could not parse %s (%s)\n' "$name" "$endpoint" >&2
+    FAILED_SECTIONS=$((FAILED_SECTIONS + 1))
+    FAILED_NAMES="${FAILED_NAMES} ${name}"
+    printf -v "$variable" '%s' '[]'
+    return 1
+  fi
+  printf -v "$variable" '%s' "$value"
+  return 0
+}
+
+# The default branch is read once, from the API, and reused below.
+if ! DEFAULT_BRANCH="$(gh api "repos/${REPO_SLUG}" --jq .default_branch 2>/dev/null)" || [ -z "$DEFAULT_BRANCH" ]; then
+  printf 'audit-trail.sh: could not read the default branch of %s\n' "$REPO_SLUG" >&2
+  exit 1
+fi
+
+# 1. Merged pull requests, within the window.
+merged_prs='[]'
+fetch "merged pull requests" \
+  "repos/${REPO_SLUG}/pulls?state=closed&per_page=100&since=${SINCE_ISO}" merged_prs \
+  '[.[][] | select(.merged_at != null) | select(.merged_at >= $since) | {number, title, author: .user.login, merged_at, merged_by: (.merged_by.login // "-")}]' \
+  --arg since "$SINCE_ISO"
+
+# 2. The reviews of every merged pull request.
+reviews='[]'
+for pr in $(printf '%s' "$merged_prs" | jq -r '.[].number'); do
+  pr_reviews='[]'
+  if ! pr_reviews="$(api_pages "repos/${REPO_SLUG}/pulls/${pr}/reviews?per_page=100" \
+    | jq '[.[][] | {state, reviewer: .user.login, submitted_at}]')"; then
+    printf 'audit-trail.sh: could not read reviews for pull request #%s\n' "$pr" >&2
+    FAILED_SECTIONS=$((FAILED_SECTIONS + 1))
+    FAILED_NAMES="${FAILED_NAMES} reviews(#${pr})"
+    continue
+  fi
+  reviews="$(printf '%s' "$reviews" | jq --argjson pr "$pr" --argjson revs "$pr_reviews" \
+    '. + [$revs[] | . + {pull_request: $pr}]')"
 done
 
-echo
-echo "=== Commits that reached the default branch ==="
-api "repos/${REPO_SLUG}/commits?sha=main&per_page=30" \
-  | jq -r '.[] | "\(.sha[0:8])\t\(.commit.author.date)\t\(.commit.message | split("\n")[0])"' \
-  | while IFS=$'\t' read -r sha date msg; do
-      printf '%-9s %-22s %s\n' "$sha" "$date" "$msg"
-    done
+# 3. Commits that reached the default branch.
+commits='[]'
+fetch "commits" \
+  "repos/${REPO_SLUG}/commits?sha=${DEFAULT_BRANCH}&per_page=100&since=${SINCE_ISO}" commits \
+  '[.[][] | {sha: .sha, date: .commit.author.date, message: (.commit.message | split("\n")[0])}]'
 
-echo
-echo "=== Deployments ==="
-api "repos/${REPO_SLUG}/deployments?per_page=50" \
-  | jq -r '.[] | "\(.environment)\t\(.created_at)\t\(.creator.login)"' \
-  | while IFS=$'\t' read -r env created creator; do
-      printf '%-14s %-22s %s\n' "$env" "$created" "$creator"
-    done
+# 4. Deployments.
+deployments='[]'
+fetch "deployments" \
+  "repos/${REPO_SLUG}/deployments?per_page=100&since=${SINCE_ISO}" deployments \
+  '[.[][] | {environment, created_at, creator: (.creator.login // "-"), ref, task}]'
 
-echo
-echo "=== Workflow runs ==="
-api "repos/${REPO_SLUG}/actions/runs?per_page=25" \
-  | jq -r '.workflow_runs[] | "\(.name)\t\(.conclusion // .status)\t\(.head_branch)\t\(.created_at)"' \
-  | while IFS=$'\t' read -r name concl branch created; do
-      printf '%-16s %-12s %-22s %s\n' "$name" "$concl" "$branch" "$created"
-    done
+# 5. Workflow runs.
+workflow_runs='[]'
+fetch "workflow runs" \
+  "repos/${REPO_SLUG}/actions/runs?per_page=100" workflow_runs \
+  '[.[] | .workflow_runs[] | {name, status, conclusion, head_branch, created_at}]'
 
-echo
-echo "=== Rulesets in force ==="
-api "repos/${REPO_SLUG}/rulesets" \
-  | jq -r '.[] | "\(.name)\t\(.target)\t\(.enforcement)\t\([.conditions.ref_name.include[]?] | join(","))"' \
-  | while IFS=$'\t' read -r name target enforce refs; do
-      printf '%-24s %-8s %-10s %s\n' "$name" "$target" "$enforce" "$refs"
-    done
+# 6. Rulesets in force.
+rulesets='[]'
+fetch "rulesets" \
+  "repos/${REPO_SLUG}/rulesets?per_page=100" rulesets \
+  '[.[][] | {id, name, target, enforcement, refs: ([.conditions.ref_name.include[]?] | join(","))}]'
+
+# 7. Rule bypass candidates: merges that carry no approving review.
+bypasses="$(printf '%s' "$merged_prs" | jq --argjson reviews "$reviews" \
+  '[.[] | . as $pr | {number: $pr.number, title: $pr.title, merged_at: $pr.merged_at, merged_by: $pr.merged_by, approving_reviews: ([$reviews[] | select(.pull_request == $pr.number and .state == "APPROVED")] | length)} | select(.approving_reviews == 0)]')"
+
+if [ "$FORMAT" = "text" ]; then
+  echo "=== Merged pull requests ==="
+  printf '%-6s %-52s %-16s %-22s %s\n' "PR" "TITLE" "AUTHOR" "MERGED AT" "MERGED BY"
+  if [ "$(printf '%s' "$merged_prs" | jq 'length')" -eq 0 ]; then
+    echo "(none in the last ${SINCE})"
+  else
+    printf '%s' "$merged_prs" | jq -r '.[] | [.number, .title, .author, .merged_at, .merged_by] | @tsv' \
+      | while IFS=$'\t' read -r num title author merged merged_by; do
+          printf '%-6s %-52s %-16s %-22s %s\n' "$num" "${title:0:52}" "$author" "$merged" "$merged_by"
+        done
+  fi
+
+  echo
+  echo "=== Reviews per pull request ==="
+  if [ "$(printf '%s' "$reviews" | jq 'length')" -eq 0 ]; then
+    echo "(none in the last ${SINCE})"
+  else
+    printf '%s' "$reviews" | jq -r 'group_by(.pull_request)[] | "PR #\(.[0].pull_request): " + (map("\(.state) by \(.reviewer) at \(.submitted_at)") | join("; "))'
+  fi
+
+  echo
+  echo "=== Commits that reached ${DEFAULT_BRANCH} ==="
+  if [ "$(printf '%s' "$commits" | jq 'length')" -eq 0 ]; then
+    echo "(none in the last ${SINCE})"
+  else
+    printf '%s' "$commits" | jq -r '.[] | [.sha, .date, .message] | @tsv' \
+      | while IFS=$'\t' read -r sha date msg; do
+          printf '%-9s %-22s %s\n' "${sha:0:8}" "$date" "$msg"
+        done
+  fi
+
+  echo
+  echo "=== Deployments ==="
+  if [ "$(printf '%s' "$deployments" | jq 'length')" -eq 0 ]; then
+    echo "(none in the last ${SINCE})"
+  else
+    printf '%s' "$deployments" | jq -r '.[] | [.environment, .created_at, .creator] | @tsv' \
+      | while IFS=$'\t' read -r env created creator; do
+          printf '%-14s %-22s %s\n' "$env" "$created" "$creator"
+        done
+  fi
+
+  echo
+  echo "=== Workflow runs ==="
+  if [ "$(printf '%s' "$workflow_runs" | jq 'length')" -eq 0 ]; then
+    echo "(none in the last ${SINCE})"
+  else
+    printf '%s' "$workflow_runs" | jq -r '.[] | [.name, (.conclusion // .status), .head_branch, .created_at] | @tsv' \
+      | while IFS=$'\t' read -r name concl branch created; do
+          printf '%-16s %-12s %-22s %s\n' "$name" "$concl" "$branch" "$created"
+        done
+  fi
+
+  echo
+  echo "=== Rulesets in force ==="
+  if [ "$(printf '%s' "$rulesets" | jq 'length')" -eq 0 ]; then
+    echo "(none)"
+  else
+    printf '%s' "$rulesets" | jq -r '.[] | [.name, .target, .enforcement, .refs] | @tsv' \
+      | while IFS=$'\t' read -r name target enforce refs; do
+          printf '%-24s %-8s %-10s %s\n' "$name" "$target" "$enforce" "$refs"
+        done
+  fi
+
+  echo
+  echo "=== Rule bypass candidates ==="
+  echo "(a merge with no approving review — the signal an --admin merge leaves behind)"
+  if [ "$(printf '%s' "$bypasses" | jq 'length')" -eq 0 ]; then
+    echo "(none in the last ${SINCE})"
+  else
+    printf '%s' "$bypasses" | jq -r '.[] | [.number, .title, .merged_at, .merged_by, (.approving_reviews | tostring)] | @tsv' \
+      | while IFS=$'\t' read -r num title merged merged_by approvals; do
+          printf '%-6s %-52s %-22s %-16s %s approving review(s)\n' "$num" "${title:0:52}" "$merged" "$merged_by" "$approvals"
+        done
+  fi
+fi
 
 if [ "$FORMAT" = "json" ]; then
-  api "repos/${REPO_SLUG}/pulls?state=closed&per_page=100" \
-    | jq '{ merged: [.[] | select(.merged_at != null) | {number, title, author: .user.login, merged_at, merged_by: .merged_by.login}] }'
+  # One JSON document, one key per section. The sections are streamed in and
+  # merged, so no section has to fit in a command-line argument.
+  {
+    jq -n --arg since "$SINCE_ISO" --arg default_branch "$DEFAULT_BRANCH" \
+      '{since: $since, default_branch: $default_branch}'
+    printf '%s' "$merged_prs"    | jq -c '{merged_pull_requests: .}'
+    printf '%s' "$reviews"       | jq -c '{reviews: .}'
+    printf '%s' "$commits"       | jq -c '{commits: .}'
+    printf '%s' "$deployments"   | jq -c '{deployments: .}'
+    printf '%s' "$workflow_runs" | jq -c '{workflow_runs: .}'
+    printf '%s' "$rulesets"      | jq -c '{rulesets: .}'
+    printf '%s' "$bypasses"      | jq -c '{bypass_candidates: .}'
+    jq -n --argjson count "$FAILED_SECTIONS" --arg names "$FAILED_NAMES" \
+      '{failed_sections: $count, failed_section_names: $names}'
+  } | jq -s 'add'
+fi
+
+if [ "$FAILED_SECTIONS" -gt 0 ]; then
+  printf 'audit-trail.sh: %d section(s) could not be read:%s\n' "$FAILED_SECTIONS" "$FAILED_NAMES" >&2
+  exit 1
 fi
 ```
 
@@ -3086,14 +3271,30 @@ fi
 # Returns the GitHub environment to a clean slate.
 # Usage: reset.sh [--dry-run] [--yes]
 #
-# Removes: lab:* issues, lab/* branches, lab:* labels, the lab milestone,
-#          the lab project, lab rulesets, lab environments.
-# Does NOT touch: git history, releases, packages, the organization itself.
+# Removes: the issues labelled lab:*, the lab branches (the feat/, fix/, docs/,
+#          chore/, hotfix/ and lab/ families), the labels lab:*, the v1.4
+#          milestone, the lab project, the lab rulesets (main-protection and
+#          hotfix-track) and the lab environments (staging and production).
+# Does NOT touch: git history, releases, packages, the organization itself, and
+#          any ruleset or environment you created by hand.
+#
+# Every destructive group asks for confirmation first. --yes answers yes to all
+# of them, which is what a scripted reset needs. The script exits non-zero if a
+# step failed or a group was skipped, so "Reset complete." is never printed over
+# an environment that is still dirty.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./env.sh
-source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/env.sh" || exit 1
+
+# The names the labs create. Anything else in the repository is left alone.
+LAB_RULESETS="main-protection hotfix-track"
+LAB_ENVIRONMENTS="staging production"
+LAB_MILESTONE="v1.4"
+PROJECT_TITLE_PREFIX="Northwind"
+# The branch families the labs actually create.
+BRANCH_PATTERN='^(feat|fix|docs|chore|hotfix|lab)/'
 
 DRY=0
 ASSUME_YES=0
@@ -3105,59 +3306,255 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# The lab names as JSON arrays, so jq can test membership.
+ruleset_names="$(printf '%s\n' $LAB_RULESETS | jq -R . | jq -s .)"
+environment_names="$(printf '%s\n' $LAB_ENVIRONMENTS | jq -R . | jq -s .)"
+
+FAILED_STEPS=0
+SKIPPED_GROUPS=0
+WARNINGS=0
+CLOSED_ISSUES=0
+DELETED_BRANCHES=0
+DELETED_LABELS=0
+DELETED_MILESTONES=0
+DELETED_RULESETS=0
+DELETED_ENVIRONMENTS=0
+DELETED_PROJECTS=0
+
+# What the script says it did. A dry run says what it would do.
+if [ "$DRY" -eq 1 ]; then
+  ISSUE_VERB="would close"; DELETE_VERB="would delete"
+else
+  ISSUE_VERB="closed";        DELETE_VERB="deleted"
+fi
+
 run() {
+  # run <command...> — perform a write, or print it when --dry-run is given.
   if [ "$DRY" -eq 1 ]; then
     printf 'DRY-RUN  %s\n' "$*"
-  else
-    "$@"
+    return 0
   fi
+  "$@"
 }
 
 confirm() {
-  [ "$ASSUME_YES" -eq 1 ] && return 0
+  # confirm <question> — ask before a destructive group. --yes answers yes.
+  if [ "$ASSUME_YES" -eq 1 ]; then
+    return 0
+  fi
   printf '%s [y/N] ' "$1"
-  read -r reply
-  [ "$reply" = "y" ] || [ "$reply" = "Y" ]
+  local reply=""
+  if ! read -r reply; then
+    reply=""
+  fi
+  case "$reply" in
+    y|Y|yes|YES) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+skip_group() {
+  printf '  skipped: %s\n' "$1"
+  SKIPPED_GROUPS=$((SKIPPED_GROUPS + 1))
+}
+
+fail_step() {
+  printf '  FAILED: %s\n' "$1" >&2
+  FAILED_STEPS=$((FAILED_STEPS + 1))
 }
 
 echo "Resetting ${REPO_SLUG} (dry-run=$DRY)"
 
-# 1. Close lab issues
-for num in $(gh api "repos/${REPO_SLUG}/issues?state=open&per_page=100" \
-  | jq -r --arg pfx "$LAB_PREFIX" '.[] | select(.labels | map(.name) | any(. == $pfx)) | .number' 2>/dev/null); do
-  run gh api --method PATCH "repos/${REPO_SLUG}/issues/${num}" -f state=closed --silent
-  echo "  closed issue #${num}"
-done
+# 1. Close the issues the labs labelled. The label predicate is a prefix test:
+#    the labs label issues lab:01, lab:02, ... and LAB_PREFIX is "lab:".
+if ! issues="$(gh api --paginate --slurp "repos/${REPO_SLUG}/issues?state=open&per_page=100" 2>/dev/null \
+  | jq --arg pfx "$LAB_PREFIX" '[.[][] | select(has("pull_request") | not) | select(.labels | map(.name) | any(startswith($pfx))) | .number]')"; then
+  fail_step "list the lab issues"
+  issues='[]'
+fi
+issue_count="$(printf '%s' "$issues" | jq 'length')"
+if confirm "Close ${issue_count} issue(s) labelled ${LAB_PREFIX}*?"; then
+  for num in $(printf '%s' "$issues" | jq -r '.[]'); do
+    if run gh api --method PATCH "repos/${REPO_SLUG}/issues/${num}" -f state=closed --silent; then
+      CLOSED_ISSUES=$((CLOSED_ISSUES + 1))
+      printf '  %s issue #%s\n' "$ISSUE_VERB" "$num"
+    else
+      fail_step "close issue #${num}"
+    fi
+  done
+  printf '  %s issue(s) closed\n' "$CLOSED_ISSUES"
+else
+  skip_group "closing the lab issues"
+fi
 
-# 2. Delete lab branches
-for br in $(gh api "repos/${REPO_SLUG}/branches?per_page=100" | jq -r '.[].name | select(startswith("lab/"))'); do
-  run gh api --method DELETE "repos/${REPO_SLUG}/git/refs/heads/${br}" --silent
-  echo "  deleted branch ${br}"
-done
+# 2. Delete the lab branches.
+if ! branches="$(gh api --paginate --slurp "repos/${REPO_SLUG}/branches?per_page=100" 2>/dev/null \
+  | jq -r --arg pat "$BRANCH_PATTERN" '.[][] | .name | select(test($pat))')"; then
+  fail_step "list the branches"
+  branches=""
+fi
+branch_count="$(printf '%s\n' "$branches" | grep -c . 2>/dev/null)"
+branch_count="${branch_count:-0}"
+if confirm "Delete ${branch_count} lab branch(es)?"; then
+  for br in $branches; do
+    if run gh api --method DELETE "repos/${REPO_SLUG}/git/refs/heads/${br}" --silent; then
+      DELETED_BRANCHES=$((DELETED_BRANCHES + 1))
+      printf '  %s branch %s\n' "$DELETE_VERB" "$br"
+    else
+      fail_step "delete branch ${br}"
+    fi
+  done
+  printf '  %s branch(es) deleted\n' "$DELETED_BRANCHES"
+else
+  skip_group "deleting the lab branches"
+fi
 
-# 3. Delete lab labels
-for lbl in $(gh api "repos/${REPO_SLUG}/labels?per_page=100" | jq -r --arg pfx "$LAB_PREFIX" '.[].name | select(startswith($pfx))'); do
-  run gh api --method DELETE "repos/${REPO_SLUG}/labels/${lbl}" --silent
-  echo "  deleted label ${lbl}"
-done
+# 3. Delete the lab labels.
+if ! labels="$(gh api --paginate --slurp "repos/${REPO_SLUG}/labels?per_page=100" 2>/dev/null \
+  | jq -r --arg pfx "$LAB_PREFIX" '.[][] | .name | select(startswith($pfx))')"; then
+  fail_step "list the labels"
+  labels=""
+fi
+label_count="$(printf '%s\n' "$labels" | grep -c . 2>/dev/null)"
+label_count="${label_count:-0}"
+if confirm "Delete ${label_count} label(s) named ${LAB_PREFIX}*?"; then
+  for lbl in $labels; do
+    if run gh api --method DELETE "repos/${REPO_SLUG}/labels/${lbl}" --silent; then
+      DELETED_LABELS=$((DELETED_LABELS + 1))
+      printf '  %s label %s\n' "$DELETE_VERB" "$lbl"
+    else
+      fail_step "delete label ${lbl}"
+    fi
+  done
+  printf '  %s label(s) deleted\n' "$DELETED_LABELS"
+else
+  skip_group "deleting the lab labels"
+fi
 
-# 4. Delete lab rulesets
-for rs in $(gh api "repos/${REPO_SLUG}/rulesets" | jq -r '.[].id'); do
-  run gh api --method DELETE "repos/${REPO_SLUG}/rulesets/${rs}" --silent
-  echo "  deleted ruleset ${rs}"
-done
+# 4. Delete the lab milestone. Lab 02 creates it, so the reset has to take it
+#    down again.
+if ! milestones="$(gh api --paginate --slurp "repos/${REPO_SLUG}/milestones?state=all&per_page=100" 2>/dev/null \
+  | jq -r --arg title "$LAB_MILESTONE" '.[][] | select(.title == $title) | .number')"; then
+  fail_step "list the milestones"
+  milestones=""
+fi
+milestone_count="$(printf '%s\n' "$milestones" | grep -c . 2>/dev/null)"
+milestone_count="${milestone_count:-0}"
+if confirm "Delete ${milestone_count} milestone(s) titled ${LAB_MILESTONE}?"; then
+  for ms in $milestones; do
+    if run gh api --method DELETE "repos/${REPO_SLUG}/milestones/${ms}" --silent; then
+      DELETED_MILESTONES=$((DELETED_MILESTONES + 1))
+      printf '  %s milestone %s (%s)\n' "$DELETE_VERB" "$ms" "$LAB_MILESTONE"
+    else
+      fail_step "delete milestone ${ms}"
+    fi
+  done
+  printf '  %s milestone(s) deleted\n' "$DELETED_MILESTONES"
+else
+  skip_group "deleting the lab milestone"
+fi
 
-# 5. Delete lab environments
-for env in $(gh api "repos/${REPO_SLUG}/environments" | jq -r '.environments[].name'); do
-  run gh api --method DELETE "repos/${REPO_SLUG}/environments/${env}" --silent
-  echo "  deleted environment ${env}"
-done
+# 5. Delete the lab rulesets only. A ruleset you created by hand is not ours
+#    to remove.
+if ! rulesets="$(gh api --paginate --slurp "repos/${REPO_SLUG}/rulesets?per_page=100" 2>/dev/null \
+  | jq -r --argjson names "$ruleset_names" '.[][] | select(.name as $n | $names | index($n)) | "\(.id)\t\(.name)"')"; then
+  fail_step "list the rulesets"
+  rulesets=""
+fi
+ruleset_count="$(printf '%s\n' "$rulesets" | grep -c . 2>/dev/null)"
+ruleset_count="${ruleset_count:-0}"
+if confirm "Delete ${ruleset_count} lab ruleset(s)?"; then
+  while IFS=$'\t' read -r rsid rsname; do
+    [ -z "$rsid" ] && continue
+    if run gh api --method DELETE "repos/${REPO_SLUG}/rulesets/${rsid}" --silent; then
+      DELETED_RULESETS=$((DELETED_RULESETS + 1))
+      printf '  %s ruleset %s (%s)\n' "$DELETE_VERB" "$rsname" "$rsid"
+    else
+      fail_step "delete ruleset ${rsname}"
+    fi
+  done <<< "$rulesets"
+  printf '  %s ruleset(s) deleted\n' "$DELETED_RULESETS"
+else
+  skip_group "deleting the lab rulesets"
+fi
 
-# 6. Delete the lab project
-for pid in $(gh project list --owner "$OWNER" --format json 2>/dev/null | jq -r '.projects[] | select(.title | startswith("Northwind")) | .number'); do
-  run gh project delete "$pid" --owner "$OWNER"
-  echo "  deleted project ${pid}"
+# 6. Delete the lab environments only.
+if ! environments="$(gh api --paginate --slurp "repos/${REPO_SLUG}/environments?per_page=100" 2>/dev/null \
+  | jq -r --argjson names "$environment_names" '.[] | .environments[] | select(.name as $n | $names | index($n)) | .name')"; then
+  fail_step "list the environments"
+  environments=""
+fi
+environment_count="$(printf '%s\n' "$environments" | grep -c . 2>/dev/null)"
+environment_count="${environment_count:-0}"
+if confirm "Delete ${environment_count} lab environment(s)?"; then
+  for env in $environments; do
+    if run gh api --method DELETE "repos/${REPO_SLUG}/environments/${env}" --silent; then
+      DELETED_ENVIRONMENTS=$((DELETED_ENVIRONMENTS + 1))
+      printf '  %s environment %s\n' "$DELETE_VERB" "$env"
+    else
+      fail_step "delete environment ${env}"
+    fi
+  done
+  printf '  %s environment(s) deleted\n' "$DELETED_ENVIRONMENTS"
+else
+  skip_group "deleting the lab environments"
+fi
+
+# 7. Delete the lab project. It may live under your own account or under the
+#    organization, so both are searched.
+for owner in "@me" "$OWNER"; do
+  if ! projects="$(gh project list --owner "$owner" --format json 2>/dev/null \
+    | jq -r --arg pfx "$PROJECT_TITLE_PREFIX" '.projects[]? | select(.title | startswith($pfx)) | .number')"; then
+    printf '  warning: could not list the projects owned by %s\n' "$owner" >&2
+    WARNINGS=$((WARNINGS + 1))
+    continue
+  fi
+  for pid in $projects; do
+    if confirm "Delete project ${pid} (owned by ${owner})?"; then
+      # stdin is closed for this call: if gh ever asks anything, the reset
+      # fails visibly instead of waiting for an answer nobody is there to give.
+      if run gh project delete "$pid" --owner "$owner" </dev/null; then
+        DELETED_PROJECTS=$((DELETED_PROJECTS + 1))
+        printf '  %s project %s (owner %s)\n' "$DELETE_VERB" "$pid" "$owner"
+      else
+        fail_step "delete project ${pid}"
+      fi
+    else
+      skip_group "deleting project ${pid}"
+    fi
+  done
 done
+printf '  %s project(s) deleted\n' "$DELETED_PROJECTS"
+
+echo
+if [ "$DRY" -eq 1 ]; then
+  echo "Dry run — the counts below are what would happen. Nothing was changed."
+fi
+echo "Reset summary for ${REPO_SLUG}:"
+printf '  issues closed:        %s\n' "$CLOSED_ISSUES"
+printf '  branches deleted:     %s\n' "$DELETED_BRANCHES"
+printf '  labels deleted:       %s\n' "$DELETED_LABELS"
+printf '  milestones deleted:   %s\n' "$DELETED_MILESTONES"
+printf '  rulesets deleted:     %s\n' "$DELETED_RULESETS"
+printf '  environments deleted: %s\n' "$DELETED_ENVIRONMENTS"
+printf '  projects deleted:     %s\n' "$DELETED_PROJECTS"
+printf '  steps failed:         %s\n' "$FAILED_STEPS"
+printf '  groups skipped:       %s\n' "$SKIPPED_GROUPS"
+printf '  warnings:             %s\n' "$WARNINGS"
+
+if [ "$FAILED_STEPS" -gt 0 ]; then
+  printf '\nReset finished with %s failed step(s). Git history, releases and packages were not touched.\n' "$FAILED_STEPS" >&2
+  exit 1
+fi
+if [ "$SKIPPED_GROUPS" -gt 0 ]; then
+  printf '\nReset finished with %s skipped group(s) — the environment is not fully clean.\n' "$SKIPPED_GROUPS" >&2
+  exit 1
+fi
+
+if [ "$WARNINGS" -gt 0 ]; then
+  printf '\nReset finished with %s warning(s). Git history, releases and packages were not touched.\n' "$WARNINGS" >&2
+  exit 1
+fi
 
 echo
 echo "Reset complete. Git history, releases and packages were not touched."
@@ -3168,10 +3565,19 @@ echo "Reset complete. Git history, releases and packages were not touched."
 ```bash
 #!/usr/bin/env bash
 # 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
-# Runs every lab's verification script in order and reports the first failure.
+# Runs every lab's verification script in order and lists the ones that failed.
+# Run it from anywhere: the script moves to the repository root first, because
+# the lab scripts use repository-root-relative paths.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# The lab scripts expect to run from the repository root.
+REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "${REPO_ROOT}" ]; then
+  REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+fi
+cd "${REPO_ROOT}" || { echo "cannot enter the repository root: ${REPO_ROOT}" >&2; exit 1; }
 
 failed=0
 declare -a results
@@ -3191,7 +3597,7 @@ for lab in "${SCRIPT_DIR}"/[0-9][0-9]-*/; do
 done
 
 printf '\n==================== SUMMARY ====================\n'
-for line in "${results[@]}"; do printf '%s\n' "$line"; done
+for line in ${results[@]+"${results[@]}"}; do printf '%s\n' "$line"; done
 printf '\n%s lab(s) failing\n' "$failed"
 [ "$failed" -eq 0 ]
 ```
@@ -3246,7 +3652,21 @@ re-reads instructions:
 ## What this solves
 ## Enterprise reality
 ## Resume point
+<the `git rev-parse HEAD` of `main` when you started this lab>
 ```
+
+**Every lab `README.md` and `hints.md` begins with the training banner**, exactly
+as the template shows — the first line of `hints.md`, and the line immediately
+below the `# Lab NN — <title>` heading in `README.md`:
+
+```
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
+
+A lab file without that line fails the delivery gate, which greps every
+`curriculum/**/*.md` for it. The `Resume point` section carries the **SHA** of
+`main` when the lab started — the literal commit id, not the command that
+produces it.
 
 **Every `verify.sh` follows this shape:**
 
@@ -3262,6 +3682,10 @@ source "${SCRIPT_DIR}/../../scripts/env.sh"
 
 finish "Lab NN"
 ```
+
+> **From Lab 05 on, every pull request to `main` needs the teammate's
+> approval** — as the second seat, after your last push. If you have not
+> swapped accounts, your PR will sit at "Expected — Waiting for review".
 
 The tasks below specify, per lab: the scenario, the exact commands, the exact
 assertions `verify.sh` must make, and the product artifacts the lab produces.
@@ -3282,21 +3706,32 @@ Authoring the prose is the deliverable of each task.
 
 - [ ] **Step 1: Write `README.md`**
 
+The file opens with the title and the training banner:
+
+```
+# Lab 00 — Provision the environment
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
+
 Scenario: *"You joined Northwind Trading this morning. IT gave you a GitHub account. The platform team handed you a repository and a wiki page nobody has updated since 2024. Get access to exactly the right things — no more, no less."*
 
 Tasks:
 1. Follow `curriculum/setup.md` sections 0–9. It is the runbook; this lab is the
    checkpoint at the end of it.
-2. **Least-privilege drill.** Give the teammate `Triage` on `web-app` and `Push`
-   on the lab repo. Then, *as the teammate*, attempt and record the outcome of:
+2. **Least-privilege drill.** `curriculum/setup.md` §4.1 *is* the drill: it grants
+   the teammate `Triage` on `web-app` (they inherit `push` on the lab repository
+   from `team-core`) and then has you attempt four actions **as the teammate** —
    (a) pushing a branch to the lab repo, (b) merging a pull request,
-   (c) changing repository settings, (d) creating a branch in `web-app`.
-   Write one paragraph in `docs/onboarding/01-first-week.md` recording what each
-   permission level could and could not do, and what surprised you.
+   (c) changing repository settings, (d) creating a branch in `web-app`. Work
+   through that section, then write one paragraph in
+   `docs/onboarding/01-first-week.md` recording what each permission level could
+   and could not do, and what surprised you.
 3. **Write `docs/onboarding/01-first-week.md`** — the guide you would hand the
    next joiner. It must cover: how to get access, what a team is, which
    repositories exist and who owns each, and how to get a change reviewed.
-   End it with the `<!-- produced-by: Lab 00 — setup -->` footer.
+   End it with the `<!-- produced-by: Lab 00 — setup -->` footer, then **commit
+   it and push it to `main`** — the verifier reads it from GitHub, not from
+   your working tree.
 
 Success criteria:
 - `gh api "orgs/$ORG_LOGIN"` succeeds; three teams exist; the teammate is an
@@ -3304,8 +3739,9 @@ Success criteria:
   is owned by the org; `gh auth status` lists two accounts.
 - `.github/ISSUE_TEMPLATE/config.yml` names your organization and contains no
   `{{ORG_LOGIN}}` placeholder.
-- `docs/onboarding/01-first-week.md` exists, ends with the correct footer, and
-  contains the word "team" at least three times.
+- `docs/onboarding/01-first-week.md` is on `main` (the verifier reads it through
+  the contents API), ends with the correct footer, and contains the word "team"
+  at least three times.
 
 What this solves: *Visibility* and *Enforceability* begin with permission
 boundaries. Access is granted deliberately, per team, and is auditable — not
@@ -3315,9 +3751,15 @@ Enterprise reality: on GitHub Enterprise with Enterprise Managed Users this
 whole step is IdP-driven. Provisioning, group mapping and deprovisioning happen
 through your identity provider, and nobody has to remember to remove anyone.
 
-Resume point: `git rev-parse HEAD` on `main` at the moment you started.
+Resume point: the commit SHA of `main` when you started this lab — `git rev-parse HEAD`, written out as the literal SHA.
 
 - [ ] **Step 2: Write `hints.md`**
+
+The file opens with the training banner:
+
+```
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
 
 Three levels:
 1. *Level 1 — Where to start:* "Everything you need is in `curriculum/setup.md`. Do
@@ -3344,23 +3786,32 @@ source "${SCRIPT_DIR}/../../scripts/env.sh"
 
 api() { gh api "$@" 2>/dev/null; }
 
+# org_member <org-login> <user-login>
+# Prints the user's login when they are a member of the org, and nothing when
+# they are not. GET /orgs/{org}/members/{username} cannot be used here: it
+# answers 204 No Content with an empty body for a confirmed member, so it never
+# returns a membership object to read. The member list can, and it needs only
+# the read:org scope the kit already has.
+org_member() {
+  api "orgs/$1/members?per_page=100" \
+    --jq ".[] | select(.login==\"$2\") | .login" 2>/dev/null | head -1
+}
+
 # 1. The organization exists and this repo lives in it
-check "organization ${ORG} exists" "yes" \
-  "$(api "orgs/${ORG}" --jq '.login' | grep -c "^${ORG}$" || true)"
+check "organization ${ORG} exists" "$ORG" "$(api "orgs/${ORG}" --jq '.login')"
 
 repo_owner="$(api "repos/${REPO_SLUG}" --jq '.owner.login')"
 check "lab repo is owned by ${ORG}" "$ORG" "$repo_owner"
 
 # 2. Three teams exist
 for team in "$TEAM_CORE" "$TEAM_PLATFORM" "$TEAM_WEB"; do
-  count="$(api "orgs/${ORG}/teams" --jq "length" 2>/dev/null || echo 0)"
   found="$(api "orgs/${ORG}/teams" --jq ".[] | select(.slug == \"${team}\") | .slug" 2>/dev/null | head -1)"
   check "team ${team} exists" "$team" "${found:-none}"
 done
 
 # 3. The teammate is an org member and in team-core
-member_state="$(api "orgs/${ORG}/members/${TEACHME}" --jq '.state' 2>/dev/null || echo none)"
-check "teammate ${TEACHME} is an org member" "active" "$member_state"
+member="$(org_member "$ORG" "$TEACHME")"
+check "teammate ${TEACHME} is a member of ${ORG}" "${TEACHME}" "$member"
 
 team_member="$(api "orgs/${ORG}/teams/${TEAM_CORE}/memberships/${TEACHME}" --jq '.state' 2>/dev/null || echo none)"
 check "teammate is in ${TEAM_CORE}" "active" "$team_member"
@@ -3372,30 +3823,44 @@ for r in "$REPO_API" "$REPO_SHARED" "$REPO_WEB_APP"; do
 done
 
 # 5. Both gh accounts are configured
-accounts="$(gh auth status 2>/dev/null | grep -c "Logged in to github.com" || echo 0)"
+accounts="$(gh auth status 2>/dev/null | grep -c "Logged in to github.com" || true)"
 if [ "${accounts:-0}" -ge 2 ]; then
   ok "two gh accounts are configured"
 else
   bad "two gh accounts are configured" "2 or more" "${accounts:-0}"
 fi
 
-# 6. The onboarding artifact exists and carries a provenance footer
+# 6. The issue-template config is personalised — no {{ORG_LOGIN}} placeholder left
+template_body="$(api "repos/${REPO_SLUG}/contents/.github/ISSUE_TEMPLATE/config.yml?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
+if [ -n "$template_body" ]; then
+  ok "the issue-template config is on main"
+  if grep -qF '{{ORG_LOGIN}}' <<< "$template_body"; then
+    bad "the issue-template config names your organization" "no {{ORG_LOGIN}} placeholder left" "{{ORG_LOGIN}} still present"
+  else
+    ok "the issue-template config names your organization"
+  fi
+else
+  bad "the issue-template config is on main" ".github/ISSUE_TEMPLATE/config.yml" "(not found on main)"
+fi
+
+# 7. The onboarding artifact is on main and carries a provenance footer
 onboarding="docs/onboarding/01-first-week.md"
-if [ -f "$onboarding" ]; then
-  ok "onboarding guide exists"
-  if grep -qE '^<!-- produced-by: Lab 00 — setup -->$' "$onboarding"; then
+onboarding_body="$(api "repos/${REPO_SLUG}/contents/${onboarding}?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
+if [ -n "$onboarding_body" ]; then
+  ok "onboarding guide exists on main"
+  if grep -qE '^<!-- produced-by: Lab 00 — setup -->$' <<< "$onboarding_body"; then
     ok "onboarding guide has a provenance footer"
   else
     bad "onboarding guide has a provenance footer" "<!-- produced-by: Lab 00 — setup -->" "(missing)"
   fi
-  teams="$(grep -ci "team" "$onboarding" || echo 0)"
+  teams="$(grep -ci "team" <<< "$onboarding_body" || true)"
   if [ "${teams:-0}" -ge 3 ]; then
     ok "onboarding guide names the teams"
   else
     bad "onboarding guide names the teams" ">= 3 mentions" "${teams:-0}"
   fi
 else
-  bad "onboarding guide exists" "docs/onboarding/01-first-week.md" "(missing)"
+  bad "onboarding guide exists on main" "${onboarding}" "(not found on main)"
 fi
 
 finish "Lab 00"
@@ -3423,15 +3888,27 @@ git commit -m "docs: add Lab 00 - provision the environment"
 
 - [ ] **Step 1: Write `README.md`**
 
+The file opens with the title and the training banner:
+
+```
+# Lab 01 — Issue → branch → pull request
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
+
 Scenario: *"The product manager files issue 'Export order report as CSV'. Pick it up."*
 
 Tasks:
 1. Open an issue **from the template** — `gh issue create --template feature_request.yml`
-   is not a thing; use the web UI, or `gh issue create --title ... --body ...` matching
-   the template's fields. Then compare: what does the template force you to
-   supply that a blank issue would not?
+   is not a thing; use the web UI, or
+   `gh issue create --repo "$REPO_SLUG" --title ... --body ...` matching the
+   template's fields. Every `gh` write names its target with
+   `--repo "$REPO_SLUG"` — never rely on an inferred default. Then compare:
+   what does the template force you to supply that a blank issue would not?
 2. Label it `enhancement` and `lab:01`, assign it to yourself, and comment with
-   your implementation plan.
+   your implementation plan. The label is `enhancement` because `feature` — the
+   name the design spec originally used — is **not** one of GitHub's default
+   labels, so it would have to be created before it could be applied;
+   `enhancement` ships by default.
 3. Create the branch: `git switch -c feat/42-export-report` (use the issue number
    in the branch name).
 4. Implement the export:
@@ -3446,14 +3923,19 @@ Tasks:
 5. Commit with a Conventional Commit message. It will be enforced twice before
    you are done: by `commitlint` in CI from Lab 06, and by the platform itself
    from Lab 05 via a commit-message ruleset. Anticipate it.
-6. Push, open the PR from the template, reference the issue with `Fixes #<n>`.
-   Title it `[Lab 01] Export order report as CSV` — the `pr-title` workflow
-   enforces this format.
-7. Merge it.
+6. Push, open the PR from the template
+   (`gh pr create --repo "$REPO_SLUG" --base main --head feat/42-export-report --title "[Lab 01] Export order report as CSV" --body-file ...`),
+   reference the issue with `Fixes #<n>`. Title it
+   `[Lab 01] Export order report as CSV` — the `pr-title` workflow enforces
+   this format.
+7. Merge it. The export's API doc (`docs/api/orders-export.md`, with its
+   `<!-- produced-by: Lab 01 — issue-to-pr -->` footer) rides along in the PR,
+   so it lands on `main` when the PR merges.
 
-Success criteria: an issue exists labelled `lab:01`; a merged PR closed it via
-`Fixes`; `src/application/exportReport.ts` exports `exportOrderCsv`;
-`docs/api/orders-export.md` exists with a `produced-by: Lab 01` footer.
+Success criteria: an issue exists labelled `lab:01` and `enhancement`; a merged
+PR closed it via `Fixes`; `src/application/exportReport.ts` exports
+`exportOrderCsv`; `docs/api/orders-export.md` is on `main` with a
+`produced-by: Lab 01` footer.
 
 What this solves: *Visibility.* One canonical entry point per unit of work; the
 link from requirement → code → closure is machine-followable, which is what
@@ -3463,16 +3945,24 @@ Enterprise reality: on GHE, the PR body auto-fills from the template, branch
 names are validated against a naming convention, and required issue links can
 be *enforced* rather than conventional.
 
-Resume point: the `git rev-parse HEAD` of `main` before you branched.
+Resume point: the commit SHA of `main` when you started this lab — `git rev-parse HEAD` run before you branched, written out as the literal SHA.
 
 - [ ] **Step 2: Write `hints.md`**
 
-1. "Start with `gh issue list --label enhancement`. The template fields are the
-   acceptance criteria — write them before you write code."
+The file opens with the training banner:
+
+```
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
+
+1. "Start with `gh issue list --repo "$REPO_SLUG" --label enhancement`. The
+   template fields are the acceptance criteria — write them before you write
+   code."
 2. "The PR must be titled `[Lab 01] Export order report as CSV` or the `pr-title`
-   check fails and you will not be able to merge. `gh pr create --title ... --body-file ...`."
-3. "`gh issue view <n> --json state,closedByPullRequestsReferences` shows you
-   exactly which PR closed the issue."
+   check fails and you will not be able to merge.
+   `gh pr create --repo "$REPO_SLUG" --title ... --body-file ...`."
+3. "`gh issue view <n> --repo "$REPO_SLUG" --json state,closedByPullRequestsReferences`
+   shows you exactly which PR closed the issue."
 
 - [ ] **Step 3: Write `verify.sh`**
 
@@ -3489,12 +3979,15 @@ api() { gh api "$@" 2>/dev/null; }
 label="${LAB_PREFIX}01"
 
 # 1. An issue with the lab label exists
-issue_num="$(api "repos/${REPO_SLUG}/issues?state=all&labels=${label}" | jq -r '.[0].number // empty')"
+issue_num="$(api "repos/${REPO_SLUG}/issues?state=all&labels=${label}" | jq -r '[.[] | select(has("pull_request") | not)] | .[0].number // empty')"
 if [ -n "$issue_num" ]; then
   ok "an issue labelled ${label} exists (#${issue_num})"
 
   # 2. It was closed by a pull request
-  closer="$(api "repos/${REPO_SLUG}/issues/${issue_num}" --jq '[.closed_by[]?.html_url] | join(",")')"
+  #    closed_by is a single user object, not an array — indexing it as one
+  #    ([.closed_by[]?.html_url]) always errors, so the assertion could never
+  #    pass. Read the field, then wrap it for join().
+  closer="$(api "repos/${REPO_SLUG}/issues/${issue_num}" --jq '[.closed_by.html_url // empty] | join(",")')"
   if [ -n "$closer" ]; then
     ok "the issue was closed by a pull request"
   else
@@ -3525,16 +4018,17 @@ else
   bad "src/application/exportReport.ts exports exportOrderCsv" "exportOrderCsv" "(not found on main)"
 fi
 
-# 6. The API doc exists with a provenance footer
-if [ -f "docs/api/orders-export.md" ]; then
-  ok "docs/api/orders-export.md exists"
-  if grep -qE '^<!-- produced-by: Lab 01 — issue-to-pr -->$' "docs/api/orders-export.md"; then
+# 6. The API doc is on main, with a provenance footer
+apidoc="$(api "repos/${REPO_SLUG}/contents/docs/api/orders-export.md?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
+if [ -n "$apidoc" ]; then
+  ok "docs/api/orders-export.md exists on main"
+  if grep -qE '^<!-- produced-by: Lab 01 — issue-to-pr -->$' <<< "$apidoc"; then
     ok "the API doc has a provenance footer"
   else
     bad "the API doc has a provenance footer" "<!-- produced-by: Lab 01 — issue-to-pr -->" "(missing)"
   fi
 else
-  bad "docs/api/orders-export.md exists" "the file" "(missing)"
+  bad "docs/api/orders-export.md exists on main" "docs/api/orders-export.md" "(not found on main)"
 fi
 
 finish "Lab 01"
@@ -3554,28 +4048,76 @@ git commit -m "docs: add Lab 01 - issue to branch to pull request"
 **Files:** `curriculum/labs/02-triage-and-discuss/{README.md,hints.md,verify.sh}`
 
 **Interfaces:**
-- Consumes: `.github/ISSUE_TEMPLATE/bug_report.yml`, `docs/adr/0001-record-architecture-decisions.md`
+- Consumes: `.github/ISSUE_TEMPLATE/bug_report.yml`, `docs/adr/README.md` (the ADR template and its index)
 - Produces: `docs/adr/ADR-0001-export-status-transport.md`, milestone `v1.4`, a label taxonomy
 
 - [ ] **Step 1: Write `README.md`**
+
+The file opens with the title and the training banner:
+
+```
+# Lab 02 — Triage and discuss
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
 
 Scenario: *"Support escalated five issues overnight. One of them is a design question
 nobody has agreed on yet. The PM wants a 'what are we doing about X' thread that
 is not a task."*
 
+**Step 0 — seed the support queue.** Nothing has filed these five issues yet, so
+the lab starts by creating them. First create the labels the taxonomy needs and
+the one extra label that marks the seeded five — every `gh` write names its
+target:
+
+```bash
+gh label create "support:" --repo "$REPO_SLUG" --description "Support issues seeded for Lab 02" --color "B60205" 2>/dev/null || true
+```
+
+(`bug`, `duplicate` and `enhancement` ship by default; `needs-repro`, `P1`,
+`P2`, `P3` and `good-first-issue` have to be created with `gh label create
+<name> --repo "$REPO_SLUG"`.)
+
+Then create the five issues from the bug-report form
+(`.github/ISSUE_TEMPLATE/bug_report.yml`), each labelled `support:`, one for
+each of these five situations:
+
+| # | The issue | Its shape |
+|---|---|---|
+| 1 | Export report returns an empty CSV for orders placed today | the **canonical** report |
+| 2 | Export report returns an empty CSV for orders placed today (a second report of the same thing) | a **duplicate** of #1 |
+| 3 | The export screen shows a spinner forever, with no log line | needs a **repro** |
+| 4 | Checkout returns HTTP 500 for every customer since 09:00 | **P1** |
+| 5 | The export screen uses a slightly different font from the rest of the app | **P3** |
+
+```bash
+gh issue create --repo "$REPO_SLUG" --title "Export report returns an empty CSV for orders placed today" --body "..." --label "support:"
+```
+
+Repeat for the other four. The `support:` label is what the verifier counts —
+it tells it which five issues to count, so the count stays meaningful after the
+lab adds issues of its own.
+
 Tasks:
-1. **Discussion first.** Discussions are disabled on a new repository — enable it
-   (`gh api --method PATCH repos/$REPO -F has_discussions=true`), then open a
-   Discussion in the *RFC* category: *"Polling vs SSE for export status?"*. Post
-   a reply. Note what you **cannot** do: assign it, give it a due date, close it.
+1. **Discussion first.** Discussions were already enabled in Lab 00
+   (`curriculum/setup.md` §5) — confirm it with
+   `gh api "repos/$REPO_SLUG" --jq .has_discussions`, and if it says `false`,
+   enable it with
+   `gh api --method PATCH repos/$REPO_SLUG -F has_discussions=true`. Create the
+   *RFC* category if the default set does not have one (**Settings →
+   Discussions → Categories**), then open a Discussion in it: *"Polling vs SSE
+   for export status?"*. Post a reply. Note what you **cannot** do: assign it,
+   give it a due date, close it.
 2. **Contrast with an issue.** Open a second item as an issue and list the
    structural differences: assignee, milestone, state reason, `Fixes #` linking,
    automatic closure on merge.
-3. **Triage the five support issues.** Use `gh issue list --label` to work
-   through them. Apply a taxonomy — `bug`, `P1`/`P2`/`P3`, `needs-repro`,
-   `duplicate`, `good-first-issue`. Note which of these GitHub ships by default
-   and which you had to create. Then find a duplicate and close it by label plus
-   a comment referencing the canonical issue.
+3. **Triage the five support issues.** Use
+   `gh issue list --repo "$REPO_SLUG" --label "support:"` to work through the
+   five you seeded. Apply a taxonomy — `bug`, `P1`/`P2`/`P3`,
+   `needs-repro`, `duplicate`, `good-first-issue`
+   (`gh issue edit <n> --repo "$REPO_SLUG" --add-label "P1"` adds one). Note
+   which of these GitHub ships by default and which you had to create. Then find
+   the duplicate (issues #1 and #2) and close it by label plus a comment
+   referencing the canonical issue.
 4. **Milestone.** Create `v1.4` with a due date. Attach the issues that belong
    to this release. Read the milestone's closed/total rollup. Note what happens
    to items past the due date.
@@ -3583,11 +4125,14 @@ Tasks:
    recording the Discussion's outcome: context, decision, consequences,
    alternatives considered. Follow the template in `docs/adr/README.md`, and
    add the new ADR to the index table in that file. End with the
-   `<!-- produced-by: Lab 02 — triage-and-discuss -->` footer.
+   `<!-- produced-by: Lab 02 — triage-and-discuss -->` footer, then commit it
+   and push it to `main` — the verifier reads it from GitHub, not from your
+   working tree.
 
-Success criteria: Discussions enabled; an RFC discussion exists; at least five
-issues carry taxonomy labels; milestone `v1.4` exists with a due date and at
-least one attached issue; the ADR exists with a correct footer.
+Success criteria: Discussions enabled; an RFC discussion exists with at least
+one reply; the five `support:`-labelled issues carry taxonomy labels; milestone
+`v1.4` exists with a due date and at least one attached issue; the ADR is on
+`main` with a correct footer and the four sections the template asks for.
 
 What this solves: *Visibility + Traceability.* Open-ended questions do not
 belong in the task list, and decisions must outlive the chat window.
@@ -3595,15 +4140,24 @@ belong in the task list, and decisions must outlive the chat window.
 Enterprise reality: GHE adds org-level Discussions — one forum across every
 repository, which is the "decision archive" pattern — plus per-repo categories.
 
+Resume point: the commit SHA of `main` when you started this lab — `git rev-parse HEAD`, written out as the literal SHA.
+
 - [ ] **Step 2: Write `hints.md`**
+
+The file opens with the training banner:
+
+```
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
 
 1. "`gh api --method PATCH repos/$REPO_SLUG -F has_discussions=true` — then
    refresh the Issues tab; the Discussions tab appears next to Issues."
 2. "A milestone is created with `gh api --method POST repos/$REPO_SLUG/milestones
    -f title=v1.4 -f due_on=2026-12-31`. Attach with
    `-f issue_numbers[]=1`."
-3. "`gh issue list --label 'needs-repro' --state open` finds the triage queue.
-   `gh issue edit <n> --add-label 'P1'` adds a label."
+3. "`gh issue list --repo "$REPO_SLUG" --label 'needs-repro' --state open`
+   finds the triage queue.
+   `gh issue edit <n> --repo "$REPO_SLUG" --add-label 'P1'` adds a label."
 
 - [ ] **Step 3: Write `verify.sh`**
 
@@ -3621,15 +4175,15 @@ api() { gh api "$@" 2>/dev/null; }
 has_discussions="$(api "repos/${REPO_SLUG}" --jq '.has_discussions')"
 check "discussions are enabled" "true" "$has_discussions"
 
-# 2. A discussion exists
-disc_count="$(api graphql -f query='
+# 2. An RFC discussion exists, with at least one reply
+rfc_replies="$(api graphql -f query='
   query($owner:String!,$repo:String!){
-    repository(owner:$owner,name:$repo){ discussions(first:20){ totalCount nodes{ title category{ name } } } }
-  }' -F owner="$ORG" -F repo="$REPO" --jq '.data.repository.discussions.totalCount' 2>/dev/null || echo 0)"
-if [ "${disc_count:-0}" -ge 1 ]; then
-  ok "at least one discussion exists"
+    repository(owner:$owner,name:$repo){ discussions(first:50){ nodes{ title category{ name } comments { totalCount } } } }
+  }' -F owner="$ORG" -F repo="$REPO" --jq '[.data.repository.discussions.nodes[] | select(.category.name == "RFC")] | map(.comments.totalCount) | (max // 0)' 2>/dev/null || echo 0)"
+if [ "${rfc_replies:-0}" -ge 1 ]; then
+  ok "an RFC discussion exists with at least one reply"
 else
-  bad "at least one discussion exists" ">= 1" "${disc_count:-0}"
+  bad "an RFC discussion exists with at least one reply" ">= 1 reply on an RFC discussion" "${rfc_replies:-0}"
 fi
 
 # 3. The taxonomy labels exist
@@ -3638,19 +4192,23 @@ for lbl in bug P1 needs-repro duplicate; do
   check "label ${lbl} exists" "$lbl" "${found:-none}"
 done
 
-# 4. At least five issues carry taxonomy labels
+# 4. The five seeded issues carry taxonomy labels
+#    Count only issues carrying the "support:" label Step 0 applied, so the
+#    count means "the five seeded issues were triaged" rather than "this
+#    repository has five labelled issues". Pull requests are excluded too: the
+#    REST "issues" endpoint returns PRs as well.
 labelled="$(api "repos/${REPO_SLUG}/issues?state=all&per_page=100" \
-  | jq '[.[] | select((.labels | map(.name) | map(select(. == "bug" or . == "P1" or . == "P2" or . == "P3" or . == "needs-repro" or . == "duplicate" or . == "good-first-issue"))) | length) > 0] | length')"
+  | jq '[.[] | select(has("pull_request") | not) | select(((.labels | map(.name) | map(select(. == "bug" or . == "P1" or . == "P2" or . == "P3" or . == "needs-repro" or . == "duplicate" or . == "good-first-issue"))) | length) > 0) | select((.labels | map(.name) | any(. == "support:")))] | length')"
 if [ "${labelled:-0}" -ge 5 ]; then
-  ok "at least five issues are triaged"
+  ok "the five seeded issues are triaged"
 else
-  bad "at least five issues are triaged" ">= 5" "${labelled:-0}"
+  bad "the five seeded issues are triaged" ">= 5" "${labelled:-0}"
 fi
 
 # 5. Milestone v1.4 exists with a due date and at least one attached issue
-ms="$(api "repos/${REPO_SLUG}/milestones" --jq '.[] | select(.title == "v1.4") | [.due_on, .open_issues] | @tsv' 2>/dev/null | head -1)"
+ms="$(api "repos/${REPO_SLUG}/milestones" --jq '.[] | select(.title == "v1.4") | [.due_on, (.open_issues + .closed_issues)] | @tsv' 2>/dev/null | head -1)"
 due="$(printf '%s' "$ms" | cut -f1)"
-open="$(printf '%s' "$ms" | cut -f2)"
+attached="$(printf '%s' "$ms" | cut -f2)"
 if [ -n "$ms" ]; then
   ok "milestone v1.4 exists"
   if [ "$due" != "null" ] && [ -n "$due" ]; then
@@ -3658,33 +4216,34 @@ if [ -n "$ms" ]; then
   else
     bad "milestone v1.4 has a due date" "a date" "(none)"
   fi
-  if [ "${open:-0}" -ge 1 ]; then
+  if [ "${attached:-0}" -ge 1 ]; then
     ok "milestone v1.4 has issues attached"
   else
-    bad "milestone v1.4 has issues attached" ">= 1" "${open:-0}"
+    bad "milestone v1.4 has issues attached" ">= 1" "${attached:-0}"
   fi
 else
   bad "milestone v1.4 exists" "v1.4" "(none found)"
 fi
 
-# 6. The ADR exists with the right footer
+# 6. The ADR is on main, with the right footer and sections
 adr="docs/adr/ADR-0001-export-status-transport.md"
-if [ -f "$adr" ]; then
-  ok "the ADR exists"
-  if grep -qE '^<!-- produced-by: Lab 02 — triage-and-discuss -->$' "$adr"; then
+adr_body="$(api "repos/${REPO_SLUG}/contents/${adr}?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
+if [ -n "$adr_body" ]; then
+  ok "the ADR exists on main"
+  if grep -qE '^<!-- produced-by: Lab 02 — triage-and-discuss -->$' <<< "$adr_body"; then
     ok "the ADR has a provenance footer"
   else
     bad "the ADR has a provenance footer" "<!-- produced-by: Lab 02 — triage-and-discuss -->" "(missing)"
   fi
-  for section in Context Decision Consequences; do
-    if grep -qi "^## ${section}" "$adr"; then
+  for section in Context Decision Consequences "Alternatives considered"; do
+    if grep -qi "^## ${section}" <<< "$adr_body"; then
       ok "the ADR has a '${section}' section"
     else
       bad "the ADR has a '${section}' section" "## ${section}" "(missing)"
     fi
   done
 else
-  bad "the ADR exists" "$adr" "(missing)"
+  bad "the ADR exists on main" "$adr" "(not found on main)"
 fi
 
 finish "Lab 02"
@@ -3709,21 +4268,39 @@ git commit -m "docs: add Lab 02 - triage and discuss"
 
 - [ ] **Step 1: Write `README.md`**
 
+The file opens with the title and the training banner:
+
+```
+# Lab 03 — The iteration board
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
+
 Scenario: *"Sprint planning. The lead wants one board spanning the team's work,
 visible without asking anyone."*
 
 Tasks:
 1. Refresh the token scope if needed: `gh auth refresh -s project`. Then
-   `gh project list --owner @me` must work.
-2. Create a board:
-   `gh project create --owner @me --title "Northwind — Sprint 1"`.
+   `gh project list --owner "$ORG"` must work.
+2. Create a board **under the organization**, not under your personal account:
+   `gh project create --owner "$ORG" --title "Northwind — Sprint 1"`. An
+   org-owned board is the org-level-Projects story this lab tells — and it is
+   the one `reset.sh` can delete.
 3. Add the Lab 01 and Lab 02 issues and PRs — first by hand in the web UI, then
-   via `gh project item-add <number> --owner @me`.
-4. Add three custom fields:
-   - `Status` — single select: `Todo`, `In Progress`, `In Review`, `Done`
-   - `Iteration` — iteration, with dates for two sprints
-   - `Estimate` — number
-   Commands: `gh project field-create <number> --owner @me --name Status --data-type single_select`.
+   via the CLI. The item is identified by its **URL**; the positional argument
+   is the *project* number:
+   `gh project item-add <project-number> --owner "$ORG" --url "https://github.com/${REPO_SLUG}/issues/<n>"`.
+4. Add the fields:
+   - `Status` — single select: `Todo`, `In Progress`, `In Review`, `Done`.
+     Projects v2 already has a built-in **Status** field, so do not create a
+     second one — either **edit the built-in field in the web UI** and add the
+     `In Review` option, or create a distinctly-named field instead:
+     `gh project field-create <project-number> --owner "$ORG" --name Stage --data-type SINGLE_SELECT --single-select-options "Todo,In Progress,In Review,Done"`.
+   - `Iteration` — an iteration field with dates for two sprints. **The CLI
+     cannot create this field**: `field-create --data-type` accepts only
+     `TEXT`, `SINGLE_SELECT`, `DATE` and `NUMBER`. Add it from the
+     project's **Add field** menu in the web UI.
+   - `Estimate` — a number field:
+     `gh project field-create <project-number> --owner "$ORG" --name Estimate --data-type NUMBER`.
 5. Move items between iterations; set the second iteration's dates to a sprint.
 6. Build a **view** filtered to `Iteration = Sprint 1 AND Status ≠ Done`, sorted
    by `Estimate`. Note that views are configured in the web UI, not the CLI.
@@ -3731,9 +4308,10 @@ Tasks:
    changes on the board.
 8. Save the board URL. Note that it is per-project, not per-repository.
 
-Success criteria: the project exists; it has a `Status` single-select field with
-the four options, an `Iteration` field, and an `Estimate` field; at least one
-item is on the board.
+Success criteria: the project exists under the organization; it has a
+single-select field carrying the four options (`Status`, edited in the web UI,
+or the `Stage` field you created), an `Iteration` field, and an `Estimate`
+field; at least one item is on the board.
 
 What this solves: *Visibility.* "Who is doing what, by when" without asking in
 standup — and the board is *derived* from issues and PRs, so it cannot drift out
@@ -3743,16 +4321,27 @@ Enterprise reality: GHE adds **organization-level** Projects that aggregate
 across every repository in the organization — the actual answer to "our four
 teams each have their own board".
 
+Resume point: the commit SHA of `main` when you started this lab — `git rev-parse HEAD`, written out as the literal SHA.
+
 - [ ] **Step 2: Write `hints.md`**
+
+The file opens with the training banner:
+
+```
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
 
 1. "`gh auth refresh -s project` opens a browser window; approve the extra
    scopes there. It is not a no-op — without it every `gh project` command
    fails with `missing required scopes [read:project]`."
-2. "Project numbers and issue numbers are different. `gh project item-add 12`
-   adds *issue* 12; `gh project item-add 12 --owner @me` needs the project's
-   own number in some versions — check `gh project list` for it."
-3. "`gh project field-list <number> --owner @me --format json` shows the field
-   IDs you need for `item-edit --field-id`."
+2. "The item is identified by its **URL**, not by its issue number:
+   `gh project item-add <project-number> --owner "$ORG" --url "https://github.com/${REPO_SLUG}/issues/<n>"`.
+   The positional argument is the *project* number — check `gh project list`
+   for it."
+3. "`gh project field-list <number> --owner "$ORG" --format json` shows the field
+   IDs you need for `item-edit --field-id`, and the options of the built-in
+   `Status` field — that is the field to edit in the web UI if you want to add
+   `In Review`."
 
 - [ ] **Step 3: Write `verify.sh`**
 
@@ -3766,7 +4355,7 @@ source "${SCRIPT_DIR}/../../scripts/env.sh"
 
 api() { gh api "$@" 2>/dev/null; }
 
-projects_json="$(gh project list --owner @me --format json 2>/dev/null || echo '{"projects":[]}')"
+projects_json="$(gh project list --owner "$ORG" --format json 2>/dev/null || echo '{"projects":[]}')"
 
 proj_num="$(printf '%s' "$projects_json" | jq -r '.projects[]? | select(.title | startswith("Northwind")) | .number' | head -1)"
 
@@ -3777,24 +4366,34 @@ if [ -z "$proj_num" ]; then
 fi
 ok "a project titled 'Northwind ...' exists (number ${proj_num})"
 
-fields_json="$(gh project field-list "$proj_num" --owner @me --format json 2>/dev/null || echo '{"fields":[]}')"
+fields_json="$(gh project field-list "$proj_num" --owner "$ORG" --format json 2>/dev/null || echo '{"fields":[]}')"
 
 for fld in Status Iteration Estimate; do
   found="$(printf '%s' "$fields_json" | jq -r --arg f "$fld" '.fields[]? | select(.name == $f) | .name' | head -1)"
   check "field '${fld}' exists" "$fld" "${found:-none}"
 done
 
-# Status must be a single select with the four options
-status_options="$(printf '%s' "$fields_json" \
-  | jq -r '.fields[]? | select(.name == "Status") | .options // [] | .[]?.name' | sort | tr '\n' ',')"
+# The Iteration field must really be an iteration field, and Estimate a number
+# field — match on the type as well as the name, so a field with the right
+# name and the wrong type cannot pass.
+iteration_field="$(printf '%s' "$fields_json" | jq -r '.fields[]? | select(.name == "Iteration" and ((.type // "") | test("iteration"; "i"))) | .name' | head -1)"
+check "field 'Iteration' is an iteration field" "Iteration" "${iteration_field:-none}"
+
+estimate_field="$(printf '%s' "$fields_json" | jq -r '.fields[]? | select(.name == "Estimate" and ((.type // "") | test("number"; "i"))) | .name' | head -1)"
+check "field 'Estimate' is a number field" "Estimate" "${estimate_field:-none}"
+
+# The single-select field carries the four options: either the built-in
+# "Status" field, edited in the web UI, or a distinctly-named field such as
+# "Stage" created with --single-select-options.
+status_options="$(printf '%s' "$fields_json" | jq -r '[.fields[]? | select(((.type // "") | test("single.?select"; "i"))) | select(.name == "Status" or .name == "Stage") | (.options // .singleSelectOptions // [])[]?.name] | unique | sort | join(",")')"
 for opt in "Done" "In Progress" "In Review" "Todo"; do
-  case "$status_options" in
-    *"${opt}"*) ok "Status has the option '${opt}'" ;;
-    *)          bad "Status has the option '${opt}'" "${opt}" "${status_options:-none}" ;;
+  case ",${status_options}," in
+    *",${opt},"*) ok "the status field has the option '${opt}'" ;;
+    *)             bad "the status field has the option '${opt}'" "${opt}" "${status_options:-none}" ;;
   esac
 done
 
-items="$(gh project item-list "$proj_num" --owner @me --format json 2>/dev/null || echo '{"items":[]}')"
+items="$(gh project item-list "$proj_num" --owner "$ORG" --format json 2>/dev/null || echo '{"items":[]}')"
 item_count="$(printf '%s' "$items" | jq -r '.items | length')"
 if [ "${item_count:-0}" -ge 1 ]; then
   ok "the board has at least one item"
@@ -3824,38 +4423,63 @@ git commit -m "docs: add Lab 03 - the iteration board"
 
 - [ ] **Step 1: Write `README.md`**
 
-Scenario: *"Your Lab 01 pull request is up. Review it properly — then take the
-other seat and review theirs."*
+The file opens with the title and the training banner:
+
+```
+# Lab 04 — Code review, both sides
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
+
+Scenario: *"You merged Lab 01's pull request. Open the follow-up PR, review it
+properly — then take the other seat and review theirs."*
 
 Tasks:
-1. **You are the author.** Push a follow-up commit to the Lab 01 branch that
-   introduces a tax-rounding bug: change `Math.round(...)` to `Math.floor(...)`
-   in `src/domain/tax.ts`.
-2. **You are the reviewer.** Switch accounts:
+1. **Open a follow-up pull request.** Lab 01 merged its pull request, so that
+   PR is closed and can no longer be reviewed or merged — `gh pr review` and
+   `gh pr merge` both refuse it ("Pull request is not open"). Push the
+   follow-up commit onto the **Lab 01 branch** (`feat/42-export-report`) and
+   open a **new** pull request from it. This is the PR you will review:
+
+   ```bash
+   gh pr create --repo "$REPO_SLUG" --base main --head feat/42-export-report \
+     --title "[Lab 04] Fix the tax rounding"
+   ```
+
+2. **You are the author.** The follow-up commit introduces a tax-rounding bug:
+   change `Math.round(...)` to `Math.floor(...)` in `src/domain/tax.ts`.
+   Push it to `feat/42-export-report` before you open the PR above.
+3. **You are the reviewer.** Switch accounts:
    `gh auth switch --user $TEACHME`, or run the single command as the teammate
    with `GH_TOKEN="$(gh auth token --user $TEACHME)"`.
-   Read the diff (`gh pr diff`, `gh pr view`). Leave an **inline review comment
+   Read the diff (`gh pr diff --repo "$REPO_SLUG"`,
+   `gh pr view <n> --repo "$REPO_SLUG"`). Leave an **inline review comment
    on the exact line** — the web UI, or
    `gh api --method POST repos/$REPO_SLUG/pulls/<n>/comments -f body=... -f commit_id=... -f path=src/domain/tax.ts -f line=<n> -F side=RIGHT`.
    Then submit a review:
-   `gh pr review <n> --request-changes --body "..."`.
-3. **The author responds.** Switch back. Reply in the thread. Push a fix commit
+   `gh pr review <n> --repo "$REPO_SLUG" --request-changes --body "..."`.
+4. **The author responds.** Switch back. Reply in the thread. Push a fix commit
    that restores correct rounding, and add a test that fails without the fix.
-4. **The reviewer approves.** `gh pr review <n> --approve`. Watch the merge
-   button transition. Merge.
-5. **Learn the rule.** Try `gh pr review <n> --approve` as the author. GitHub
-   rejects it. Read the error and explain, in one sentence, why the platform
-   enforces this and what it implies for a team of one.
-6. **Learn the escape hatch.** As repo admin, `gh pr merge <n> --admin`. Note
-   the bypass that appears in the audit trail. You will hunt for it in Lab 12.
-   Use this on a throwaway PR, not on the Lab 01 PR.
-7. **Produce the artifact.** Write `docs/runbooks/review-policy.md`: who reviews
+5. **The reviewer approves.** `gh pr review <n> --repo "$REPO_SLUG" --approve`. Watch
+   the merge button transition. Merge with `gh pr merge <n> --repo "$REPO_SLUG"`.
+6. **Learn the rule.** Try `gh pr review <n> --repo "$REPO_SLUG" --approve` as the
+   author. GitHub rejects it. Read the error and explain, in one sentence, why
+   the platform enforces this and what it implies for a team of one.
+7. **Learn the escape hatch.** On the **classic branch protection** Lab 00 set
+   up, `gh pr merge <n> --repo "$REPO_SLUG" --admin` is **allowed**, and the
+   bypass is recorded — you will hunt for it in Lab 12. Remember the difference
+   Lab 05 shows you: once the classic protection is replaced by a *ruleset*,
+   the same command is **rejected**, because a ruleset applies to administrators
+   too, and the only exemptions are the actors listed in `bypass_actors`. Use
+   this on a throwaway PR, not on the Lab 04 PR.
+8. **Produce the artifact.** Write `docs/runbooks/review-policy.md`: who reviews
    what, what "request changes" obliges the author to do, and who may bypass the
-   gate. End with the `<!-- produced-by: Lab 04 — code-review -->` footer.
+   gate. End with the `<!-- produced-by: Lab 04 — code-review -->` footer, then
+   commit it and push it to `main` — the verifier reads it from GitHub, not
+   from your working tree.
 
 Success criteria: a merged PR exists with at least one `CHANGES_REQUESTED`
-review followed by an `APPROVED` review from the teammate; `docs/runbooks/review-policy.md`
-exists with a correct footer.
+review followed by an `APPROVED` review from the teammate;
+`docs/runbooks/review-policy.md` is on `main` with a correct footer.
 
 What this solves: *Enforceability.* Review becomes a gate with a state machine,
 not a favour someone waves through because they are senior or in a hurry.
@@ -3866,16 +4490,24 @@ current `main` before merging it. The merge queue is the most important
 Enterprise-only feature here: it fixes "the PR was green when it was opened,
 but `main` moved underneath it."
 
+Resume point: the commit SHA of `main` when you started this lab — `git rev-parse HEAD`, written out as the literal SHA.
+
 - [ ] **Step 2: Write `hints.md`**
+
+The file opens with the training banner:
+
+```
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+```
 
 1. "`gh api --method POST repos/$REPO_SLUG/pulls/<n>/comments` needs `commit_id`,
    `path`, `line` and `side`. Get the commit id from
-   `gh pr view <n> --json headRefOid --jq .headRefOid`."
+   `gh pr view <n> --repo "$REPO_SLUG" --json headRefOid --jq .headRefOid`."
 2. "`gh auth switch --user $TEACHME` changes the active account for every
    later `gh` call. `gh auth switch --user "$GITHUB_USER"` switches back. For one
-   command only: `GH_TOKEN=\"$(gh auth token --user $TEACHME)\" gh pr review <n> --approve`."
+   command only: `GH_TOKEN=\"$(gh auth token --user $TEACHME)\" gh pr review <n> --repo "$REPO_SLUG" --approve`."
 3. "If `gh pr review --approve` reports that you cannot approve your own pull
-   request, that is the answer to task 5 — you are still signed in as the
+   request, that is the answer to task 6 — you are still signed in as the
    author. Switch accounts."
 
 - [ ] **Step 3: Write `verify.sh`**
@@ -3898,9 +4530,16 @@ found_both=""
 found_teammate=""
 for pr in $prs; do
   states="$(api "repos/${REPO_SLUG}/pulls/${pr}/reviews" | jq -r '.[].state' | sort -u | tr '\n' ',')"
-  case "$states" in
-    *CHANGES_REQUESTED*APPROVED*) found_both="$pr" ;;
-  esac
+  # Test the two states independently. The states are sorted alphabetically, so
+  # the string reads "APPROVED,CHANGES_REQUESTED" — an ordered glob
+  # (*CHANGES_REQUESTED*APPROVED*) can never match it.
+  has_cr=0
+  has_ap=0
+  case "$states" in *CHANGES_REQUESTED*) has_cr=1 ;; esac
+  case "$states" in *APPROVED*) has_ap=1 ;; esac
+  if [ "$has_cr" -eq 1 ] && [ "$has_ap" -eq 1 ]; then
+    found_both="$pr"
+  fi
   if api "repos/${REPO_SLUG}/pulls/${pr}/reviews" | jq -e --arg u "$TEACHME" '.[] | select(.user.login == $u and .state == "APPROVED")' >/dev/null 2>&1; then
     found_teammate="$pr"
   fi
@@ -3918,17 +4557,18 @@ else
   bad "the teammate ${TEACHME} approved a PR" "an approval from ${TEACHME}" "(none found)"
 fi
 
-# The runbook exists
+# The runbook is on main
 policy="docs/runbooks/review-policy.md"
-if [ -f "$policy" ]; then
-  ok "docs/runbooks/review-policy.md exists"
-  if grep -qE '^<!-- produced-by: Lab 04 — code-review -->$' "$policy"; then
+policy_body="$(api "repos/${REPO_SLUG}/contents/${policy}?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
+if [ -n "$policy_body" ]; then
+  ok "docs/runbooks/review-policy.md exists on main"
+  if grep -qE '^<!-- produced-by: Lab 04 — code-review -->$' <<< "$policy_body"; then
     ok "the runbook has a provenance footer"
   else
     bad "the runbook has a provenance footer" "<!-- produced-by: Lab 04 — code-review -->" "(missing)"
   fi
 else
-  bad "docs/runbooks/review-policy.md exists" "the file" "(missing)"
+  bad "docs/runbooks/review-policy.md exists on main" "$policy" "(not found on main)"
 fi
 
 finish "Lab 04"
