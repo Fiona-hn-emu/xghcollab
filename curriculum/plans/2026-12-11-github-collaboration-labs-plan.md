@@ -10,7 +10,7 @@
 - **Kit** (`curriculum/`) — what the learner reads and runs: meta docs, per-lab files, and helper scripts.
 - **Platform** (`.github/`) — the repository's own collaboration configuration, seeded *permissive* and progressively tightened by the labs.
 
-**Environment state is modelled in three tiers:** the *build* environment (this repo, `lemonheadhs/xghcollab`), the *rehearsal* environment (a throwaway org, used to prove every lab works, then deleted), and the *learner* environment (`xghcollab-emu`, left pristine so the learner's own git history tells the story of the 12 labs). A single `curriculum/scripts/env.sh` selects which one every script and lab targets, so nothing is hardcoded.
+**Environment state is modelled in three tiers:** the *build* environment (this repo, owned by you), the *rehearsal* environment (a throwaway org, used to prove every lab works, then deleted), and the *learner* environment (the emulated org, left pristine so the learner's own git history tells the story of the 12 labs). A single `curriculum/scripts/env.sh` selects which one every script and lab targets and resolves your GitHub identity at run time, so the same kit works on any machine, under any account, with nothing to edit.
 
 **Tech Stack:** TypeScript 5 (strict, ESM) · Node 24 · pnpm 10 · Vitest · ESLint 9 (flat config) · Prettier 3 · GitHub CLI 2 · Bash (Git Bash on Windows)
 
@@ -22,7 +22,7 @@
 
 These apply to every task. Each task's steps implicitly include them.
 
-1. **No hardcoded org/repo/team names.** Every script and lab reads them from `curriculum/scripts/env.sh`. The only literal that may appear in a lab is `xghcollab-emu`, as the *default* value inside `env.sh` itself.
+1. **No hardcoded org/repo/team names.** Every script and lab reads them from `curriculum/scripts/env.sh`. The organization login and the teammate handle are *derived* from your GitHub account at run time — GitHub organization logins and usernames share one global namespace, so a fixed name would be unusable by a second learner. The only fixed names that may appear in a lab are the repository (`xghcollab`) and the three team slugs (`team-core`, `team-platform`, `team-web`), which are scoped to the organization and therefore collision-free.
 2. **Windows-first bash.** Scripts run under Git Bash. No GNU-only `sed -i`; use `sed -i.bak` and delete the backup, or write to a temp file. Always use forward slashes. Quote every path containing `[` or `]`.
 3. **Training banner.** Every file under `curriculum/` begins with the exact line:
    `> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.`
@@ -38,6 +38,7 @@ These apply to every task. Each task's steps implicitly include them.
 10. **Git transport.** `git config http.version HTTP/1.1` must be set before any fetch/push (see Task 0.1). Without it, `git fetch` fails intermittently with `OpenSSL SSL_read: Connection was reset`.
 11. **Token scopes.** `gh` must be refreshed with the `project` scope before Lab 03: `gh auth refresh -s project`. Verified needed: `gh project list` currently fails with `your authentication token is missing required scopes [read:project]`.
 12. **Labels and branches are namespaced.** Issues carry `lab:NN`; branches are `lab/NN-slug`; milestones are `v1.4`. Cleanup is one script: `curriculum/scripts/reset.sh`.
+13. **No machine-specific or account-specific literals.** No absolute local path, no personal account handle and no fixed organization login appears anywhere in the kit. Local paths are derived at run time (`git rev-parse --show-toplevel`); GitHub identities come from `env.sh`; the static files that must name the organization carry a `{{ORG_LOGIN}}` placeholder that `setup.md` instantiates once. The kit is forked by other people: it must work for someone whose folder layout, account name and organization name are all different from the author's.
 
 ---
 
@@ -151,7 +152,7 @@ This is the tool that produces `curriculum/enterprise-mapping.md`, and the tool 
 **Interfaces:**
 - Consumes: `gh` authenticated with `repo`, `read:org`, `project`
 - Produces:
-  - `env.sh` — exports `REPO_SLUG`, `ORG`, `REPO`, `OWNER`, `TEAM_CORE`, `TEAM_PLATFORM`, `TEAM_WEB`, `TEACHME`, `LAB_PREFIX`, `PROBE_JSON` (path to write results)
+  - `env.sh` — exports `GITHUB_USER` (your account, auto-detected from the active `gh` session), `ORG_LOGIN` (the emulated organization, derived from it), `TEACHME` (the teammate handle, derived from it), `REHEARSAL_ORG`, `REPO_SLUG`, `ORG`, `REPO`, `OWNER`, `TEAM_CORE`, `TEAM_PLATFORM`, `TEAM_WEB`, `LAB_PREFIX`, `PROBE_JSON` (path to write results)
   - `probe-capabilities.sh` — exits 0 if the probe ran; writes a JSON document to `$PROBE_JSON`; prints a human-readable table
 
 - [ ] **Step 1: Create `curriculum/scripts/env.sh`**
@@ -161,20 +162,44 @@ This is the tool that produces `curriculum/enterprise-mapping.md`, and the tool 
 # 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
 # Single source of truth for which GitHub environment the labs target.
 # Override any value by exporting it before running a lab, e.g.
-#   REPO_SLUG=xghcollab-rehearsal/xghcollab ./curriculum/labs/05-branch-rules/verify.sh
+#   REPO_SLUG=my-org/xghcollab bash curriculum/labs/05-branch-rules/verify.sh
+#
+# Nothing here is tied to one person or one machine. Your GitHub identity is
+# resolved at run time, and the organization and teammate names are namespaced
+# by it — GitHub organization logins and usernames share one global namespace,
+# so two people running this curriculum can never collide.
 
-: "${REPO_SLUG:=xghcollab-emu/xghcollab}"
+# Your own GitHub account, taken from the active `gh` session. Export
+# GITHUB_USER=<your-handle> before sourcing this file to skip the lookup.
+: "${GITHUB_USER:=$(gh api user --jq .login 2>/dev/null || true)}"
+if [ -z "${GITHUB_USER}" ]; then
+  printf 'env.sh: cannot determine your GitHub account.\n' >&2
+  printf '  Run `gh auth login` first, or export GITHUB_USER=<your-handle>.\n' >&2
+  return 1 2>/dev/null || exit 1
+fi
+export GITHUB_USER
+
+# The emulated organization and the teammate simulator, namespaced by your
+# account so they are globally unique. Truncated to 32 characters to stay
+# inside GitHub's 39-character limit for organization logins and usernames.
+: "${ORG_LOGIN:=${GITHUB_USER:0:32}-emu}"
+: "${TEACHME:=${GITHUB_USER:0:32}-mate}"
+: "${REHEARSAL_ORG:=${GITHUB_USER:0:32}-rehearsal}"
+export ORG_LOGIN TEACHME REHEARSAL_ORG
+
+# Which repository the labs target. ORG and REPO are derived from it, so
+# overriding REPO_SLUG alone retargets the whole kit.
+: "${REPO_SLUG:=${ORG_LOGIN}/xghcollab}"
 : "${ORG:=${REPO_SLUG%%/*}}"
 : "${REPO:=${REPO_SLUG##*/}}"
 : "${OWNER:=${ORG}}"
 : "${TEAM_CORE:=team-core}"
 : "${TEAM_PLATFORM:=team-platform}"
 : "${TEAM_WEB:=team-web}"
-: "${TEACHME:=nwind-alex}"
 : "${LAB_PREFIX:=lab:}"
 : "${PROBE_JSON:=${TMPDIR:-/tmp}/xghcollab-capabilities.json}"
 
-export REPO_SLUG ORG REPO OWNER TEAM_CORE TEAM_PLATFORM TEAM_WEB TEACHME LAB_PREFIX PROBE_JSON
+export REPO_SLUG ORG REPO OWNER TEAM_CORE TEAM_PLATFORM TEAM_WEB LAB_PREFIX PROBE_JSON
 
 # Where the three org repositories live, for the InnerSource lab.
 : "${REPO_API:=${ORG}/platform-api}"
@@ -237,13 +262,127 @@ Run:
 ```bash
 bash curriculum/scripts/probe-capabilities.sh
 ```
-Expected: the script runs to completion and prints a table. Rows whose `gh` call targets a non-existent org (`xghcollab-emu`) will report `BLOCKED` — that is expected before Lab 00 runs. The `projects` row will report `BLOCKED` with the message about the missing `read:project` scope, because the token does not yet carry it.
+Expected: the script runs to completion and prints a table. Rows whose `gh` call targets an organization that does not exist yet (`$ORG_LOGIN` — your emulated org is not created until Lab 00) will report `BLOCKED` — that is expected before Lab 00 runs. The `projects` row will report `BLOCKED` with the message about the missing `read:project` scope, because the token does not yet carry it.
 
 - [ ] **Step 4: Commit**
 
 ```bash
 git add curriculum/scripts/env.sh curriculum/scripts/probe-capabilities.sh
 git commit -m "feat: add curriculum env config and GitHub capability probe"
+```
+
+---
+
+### Task 0.3: Portability contract
+
+**Why this task exists.** The curriculum is published in a public repository and
+forked by other people. Each fork runs on a different machine, under a different
+GitHub account, in a different folder. Nothing in the kit may assume otherwise.
+This task writes the rules down once; every later task obeys them.
+
+**Files:**
+- Create: `curriculum/PORTABILITY.md`
+
+**Interfaces:**
+- Consumes: `curriculum/scripts/env.sh` (Task 0.2)
+- Produces: `curriculum/PORTABILITY.md` — the contract, stated once, for the learner, for anyone who forks the kit, and for the agents implementing this plan
+
+- [ ] **Step 1: Write `curriculum/PORTABILITY.md`**
+
+````markdown
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+
+# Portability
+
+This kit is meant to be forked. It runs on your machine, under your GitHub
+account, in whatever folder you cloned it into. Five rules keep that true.
+
+## 1. Your GitHub identity is resolved, never written down
+
+`curriculum/scripts/env.sh` asks `gh` who you are and derives everything else
+from the answer:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `GITHUB_USER` | your GitHub account | detected from the active `gh` session |
+| `ORG_LOGIN` | the emulated organization | `${GITHUB_USER}-emu` |
+| `TEACHME` | the teammate simulator account | `${GITHUB_USER}-mate` |
+| `REHEARSAL_ORG` | the throwaway rehearsal organization | `${GITHUB_USER}-rehearsal` |
+| `REPO_SLUG` | the repository the labs target | `${ORG_LOGIN}/xghcollab` |
+
+**Why the names are derived rather than fixed.** GitHub organization logins and
+usernames share a single global namespace. If this curriculum hard-coded
+`xghcollab-emu`, exactly one person on earth could ever use it — everyone else
+would fail at Lab 00 with a name-taken error. Deriving the names from your
+account makes a collision impossible, and means a fork works with no edit at all.
+
+To pin your identity for a whole terminal session and skip the lookup:
+
+```bash
+export GITHUB_USER="$(gh api user --jq .login)"
+```
+
+`env.sh` reads the **active** `gh` session. If you have switched to the
+teammate simulator, switch back before running lab scripts.
+
+## 2. Local paths are found, never assumed
+
+Never write an absolute path into a script or a document. Find the repository
+root at run time:
+
+```bash
+git rev-parse --show-toplevel
+```
+
+Scripts locate themselves the same way:
+
+```bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+```
+
+## 3. Static files that must name the organization use a placeholder
+
+A file committed to the repository cannot read a shell variable. Where one must
+name the organization — `.github/ISSUE_TEMPLATE/config.yml` — it carries
+`{{ORG_LOGIN}}`, and `curriculum/setup.md` substitutes the real value once,
+during Lab 00.
+
+## 4. Every script is Bash, and runs under Git Bash on Windows
+
+`curriculum/scripts/*.sh` and every lab's `verify.sh` are Bash 4 scripts. On
+Windows they run in the Git Bash that ships with Git for Windows. Two rules
+follow, and both are Windows-specific failure modes:
+
+- **Invoke them as `bash path/to/script.sh`.** Do not rely on the executable
+  bit: git does not record it on Windows, so `./script.sh` works for one person
+  and fails for the next.
+- **Keep line endings LF.** A CRLF shebang makes bash fail with
+  `\r: command not found`. The repository's `.gitattributes` enforces this.
+
+## 5. The toolchain is stated, and the shell is part of it
+
+`curriculum/toolchain.md` lists every tool with a Windows install command. Git
+for Windows (Git Bash), Node 24 and pnpm 10 are **required** — the labs cannot
+run without them. Nothing in the kit needs WSL, and nothing in it needs a
+Linux container.
+
+## Running this on another machine
+
+1. Install the toolchain — `curriculum/toolchain.md`.
+2. Clone the repository anywhere you like.
+3. `gh auth login`, once, as yourself.
+4. `export GITHUB_USER="$(gh api user --jq .login)"`.
+5. `bash curriculum/scripts/probe-capabilities.sh`.
+
+Nothing else changes. The labs, the verification scripts and the runbooks all
+read their targets from `env.sh`.
+````
+
+- [ ] **Step 2: Commit**
+
+```bash
+git add curriculum/PORTABILITY.md
+git commit -m "docs: state the portability contract for forks and other machines"
 ```
 
 ---
@@ -272,7 +411,8 @@ git commit -m "feat: add curriculum env config and GitHub capability probe"
 - [ ] **Step 1: Initialise the package and install the toolchain**
 
 ```bash
-cd "D:/Lemonspace/GetHandsDirty/misc/xghcollab"
+# Run from the repository root — the directory that holds package.json.
+# From anywhere inside the clone, find it with: git rev-parse --show-toplevel
 pnpm init
 pnpm add -D typescript@^5 vitest@^3 @vitest/coverage-v8@^3 eslint@^9 @eslint/js@^9 typescript-eslint@^8 \
   prettier@^3 eslint-config-prettier@^10 eslint-plugin-prettier@^5 @types/node@^24 \
@@ -1143,7 +1283,7 @@ git commit -m "feat: add repository, logger and config infrastructure"
 
 - [ ] **Step 1: Write `README.md` (the product README)**
 
-```markdown
+````markdown
 # orders-api
 
 Order management API for Northwind Trading. Handles order capture, pricing
@@ -1181,12 +1321,12 @@ pnpm verify
 ## Status
 
 Under active development. See `docs/` for the current state of play.
-```
+````
 
 - [ ] **Step 2: Write the four `docs/` README files**
 
 `docs/README.md`:
-```markdown
+````markdown
 # Documentation
 
 Everything in this directory is an artifact **produced by doing the work** on
@@ -1212,10 +1352,10 @@ Every file here ends with a provenance footer:
 and that the referenced lab exists. Run it before you open a PR.
 
 <!-- produced-by: Lab 00 — setup -->
-```
+````
 
 `docs/adr/README.md`:
-```markdown
+````markdown
 # Architecture decision records
 
 One file per decision, numbered, never edited after acceptance — a superseded
@@ -1254,7 +1394,7 @@ What else was on the table, and why it was not chosen.
 |---|---|---|---|
 
 <!-- produced-by: Lab 00 — setup -->
-```
+````
 
 `docs/api/README.md`:
 ```markdown
@@ -1477,10 +1617,10 @@ body:
 blank_issues_enabled: false
 contact_links:
   - name: Architecture question
-    url: https://github.com/xghcollab-emu/xghcollab/discussions
+    url: https://github.com/{{ORG_LOGIN}}/xghcollab/discussions
     about: Ask before building — architectural questions belong in Discussions.
   - name: Security issue
-    url: https://github.com/xghcollab-emu/xghcollab/security/advisories/new
+    url: https://github.com/{{ORG_LOGIN}}/xghcollab/security/advisories/new
     about: Report a vulnerability privately rather than in a public issue.
 ```
 
@@ -1673,6 +1813,42 @@ Estimated time: 45 minutes.
 
 ## 0. Before you start — your machine
 
+### 0.0 Claim your names
+
+This curriculum is designed to be forked, so it never hard-codes your account or
+your organization. Every name it uses is **derived from your GitHub account**,
+because GitHub organization logins and usernames share one global namespace — a
+fixed name could only ever belong to one person.
+
+Source the environment file to resolve them:
+
+```bash
+source curriculum/scripts/env.sh
+```
+
+It sets these, and you can override any of them by exporting first:
+
+| Variable | What it is | Default |
+|---|---|---|
+| `GITHUB_USER` | your GitHub account | detected from the active `gh` session |
+| `ORG_LOGIN` | the organization you will create in §2 | `${GITHUB_USER}-emu` |
+| `TEACHME` | the teammate simulator account you will create in §1 | `${GITHUB_USER}-mate` |
+| `REPO_SLUG` | the repository the labs target | `${ORG_LOGIN}/xghcollab` |
+
+Check what you got:
+
+```bash
+echo "$GITHUB_USER  ->  $ORG_LOGIN  /  $TEACHME"
+```
+
+Expected: your own handle, then two names derived from it — for example
+`ada  ->  ada-emu  /  ada-mate`.
+
+> If you **forked** this repository, `GITHUB_USER` is *your* handle, not the
+> original author's — a fork does not carry the author's identity with it.
+> Run `source curriculum/scripts/env.sh` again in every new terminal you use
+> for the labs.
+
 ### 0.1 Fix the git transport (do this first)
 
 Git over HTTPS fails intermittently on some corporate networks with:
@@ -1699,9 +1875,18 @@ pnpm --version    # 10 or newer
 gh --version      # 2.x
 gh auth status    # signed in, token scopes visible
 docker --version  # needed only for `act` in Lab 06
+bash --version    # Git Bash on Windows, or bash 4+ elsewhere
 ```
 
 If `pnpm` is missing: `corepack enable && corepack prepare pnpm@10 --activate`.
+
+**On Windows, every script in this curriculum is Bash.** Run them in the Git
+Bash that ships with Git for Windows — not in PowerShell or Command Prompt.
+Always invoke one as `bash curriculum/scripts/probe-capabilities.sh`; do not
+rely on the executable bit, which git does not record on Windows, so
+`./script.sh` works for one person and fails for the next. The full toolchain,
+with a Windows install command for every entry, is in
+`curriculum/toolchain.md`.
 
 ### 0.3 Give `gh` the scopes the labs need
 
@@ -1730,8 +1915,9 @@ perform them.
 
 - Use an email address you control. Plus-addressing (`you+teammate@yourdomain`)
   works.
-- Pick a handle that cannot be mistaken for a real person — `nwind-alex`, not a
-  real colleague's name.
+- Pick a handle that cannot be mistaken for a real person — not a real
+  colleague's name. The default is derived from your own handle, so it cannot
+  collide with anyone else's: `yourhandle-mate` (see `$TEACHME` in §0.0).
 - Set the display name to `Alex (teammate simulator)` so every screenshot and
   review comment says what it is.
 - Enable two-factor authentication.
@@ -1742,21 +1928,22 @@ perform them.
   document is not legal advice.
 - Never give it access to anything outside this organization.
 
-**Create it:** <https://github.com/signup>
+**Create it:** <https://github.com/signup> — use the handle in `$TEACHME` from
+§0.0.
 
 Then give `gh` a second session:
 
 ```bash
 gh auth login          # sign in as the teammate, in a second terminal
 gh auth status         # both accounts listed
-gh auth switch --user nwind-alex
-gh auth switch --user lemonheadhs
+gh auth switch --user "$TEACHME"
+gh auth switch --user "$GITHUB_USER"
 ```
 
 To run a single command as the teammate without switching:
 
 ```bash
-GH_TOKEN="$(gh auth token --user nwind-alex)" gh pr review 42 --approve
+GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review 42 --approve
 ```
 
 > This `GH_TOKEN=...` pattern is how a real service-account reviewer bot is
@@ -1772,29 +1959,34 @@ play author and reviewer.
 
 ```bash
 gh api --method POST orgs \
-  -f login=xghcollab-emu \
-  -f profile_name='xghcollab-emu' \
+  -f "login=${ORG_LOGIN}" \
+  -f "profile_name=${ORG_LOGIN}" \
   -f description='Northwind Trading - GitHub collaboration curriculum'
 ```
 
-Verify: `gh api orgs/xghcollab-emu --jq .login`
+Verify: `gh api "orgs/${ORG_LOGIN}" --jq .login`
+
+The login is `$ORG_LOGIN` from §0.0 — namespaced by your own account so that
+no two people running this curriculum can ask for the same name. Organization
+logins are global and permanent: if you ever need a different one, export
+`ORG_LOGIN=<something-else>` before this section and re-source `env.sh`.
 
 ### 2.1 Create the teams
 
 ```bash
-gh api --method POST orgs/xghcollab-emu/teams -f name=team-core \
+gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-core \
   -f description='Core money logic' -f privacy=closed
-gh api --method POST orgs/xghcollab-emu/teams -f name=team-platform \
+gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-platform \
   -f description='Platform and APIs' -f privacy=closed
-gh api --method POST orgs/xghcollab-emu/teams -f name=team-web \
+gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-web \
   -f description='Web clients' -f privacy=closed
 ```
 
 ### 2.2 Add the teammate to the organization and to team-core
 
 ```bash
-gh api --method PUT orgs/xghcollab-emu/members/nwind-alex --jq .state
-gh api --method PUT orgs/xghcollab-emu/teams/team-core/memberships/nwind-alex
+gh api --method PUT "orgs/${ORG_LOGIN}/members/${TEACHME}" --jq .state
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/memberships/${TEACHME}"
 ```
 
 > If GitHub asks for two-factor authentication on the invitation, complete it —
@@ -1803,16 +1995,16 @@ gh api --method PUT orgs/xghcollab-emu/teams/team-core/memberships/nwind-alex
 ### 2.3 Create the three sibling repositories
 
 ```bash
-gh repo create xghcollab-emu/platform-api --public --add-readme
-gh repo create xghcollab-emu/shared-lib   --public --add-readme
-gh repo create xghcollab-emu/web-app      --public --add-readme
+gh repo create "${ORG_LOGIN}/platform-api" --public --add-readme
+gh repo create "${ORG_LOGIN}/shared-lib"   --public --add-readme
+gh repo create "${ORG_LOGIN}/web-app"      --public --add-readme
 ```
 
 ### 2.4 Grant the teams access
 
 ```bash
-gh api --method PUT orgs/xghcollab-emu/teams/team-core/pulls/xghcollab-emu/xghcollab -f permission=push
-gh api --method PUT orgs/xghcollab-emu/teams/team-platform/pulls/xghcollab-emu/xghcollab -f permission=push
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/pulls/${REPO_SLUG}" -f permission=push
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/pulls/${REPO_SLUG}" -f permission=push
 ```
 
 ---
@@ -1827,19 +2019,20 @@ the Free plan:
    owned by a *GitHub Free organization* only.
 2. **Ruleset bypass lists** — "actors may only be added to bypass lists when
    the repository belongs to an organization."
-3. **Team-based CODEOWNERS** — `@xghcollab-emu/team-core` only resolves if the
-   team is in the organization that owns the repository.
+3. **Team-based CODEOWNERS** — `@your-org/team-core` only resolves if the team
+   is in the organization that owns the repository. In this run that is
+   `@${ORG_LOGIN}/team-core`.
 
 ```bash
-gh api --method POST repos/lemonheadhs/xghcollab/transfer -f new_owner=xghcollab-emu
-git remote set-url origin https://github.com/xghcollab-emu/xghcollab.git
+gh api --method POST "repos/${GITHUB_USER}/xghcollab/transfer" -f "new_owner=${ORG_LOGIN}"
+git remote set-url origin "https://github.com/${REPO_SLUG}.git"
 git fetch origin
 ```
 
 GitHub permanently redirects the old URL, so any bookmark still works.
 
 > **Reversible.** To move it back:
-> `gh api --method POST repos/xghcollab-emu/xghcollab/transfer -f new_owner=lemonheadhs`
+> `gh api --method POST repos/$ORG_LOGIN/xghcollab/transfer -f new_owner=$GITHUB_USER`
 
 ---
 
@@ -1847,10 +2040,40 @@ GitHub permanently redirects the old URL, so any bookmark still works.
 
 ```bash
 # Discussions (Lab 02)
-gh api --method PATCH repos/xghcollab-emu/xghcollab -F has_discussions=true
+gh api --method PATCH "repos/${REPO_SLUG}" -F has_discussions=true
 
 # Dependabot (Lab 11)
-gh api --method PUT repos/xghcollab-emu/xghcollab/vulnerability-alerts
+gh api --method PUT "repos/${REPO_SLUG}/vulnerability-alerts"
+```
+
+### 4.5 Personalise the templates
+
+One file in this repository has to name your organization literally, because a
+file committed to git cannot read a shell variable:
+`.github/ISSUE_TEMPLATE/config.yml`. It ships with a `{{ORG_LOGIN}}` placeholder.
+Substitute it once, now that you know your organization's login:
+
+```bash
+sed -i.bak "s|{{ORG_LOGIN}}|$ORG_LOGIN|g" .github/ISSUE_TEMPLATE/config.yml
+rm .github/ISSUE_TEMPLATE/config.yml.bak
+```
+
+> `sed -i.bak`, not `sed -i` — GNU `sed` on Windows (Git Bash) cannot edit in
+> place without the backup suffix. Delete the `.bak` afterwards.
+
+Check it worked:
+
+```bash
+grep -n "github.com" .github/ISSUE_TEMPLATE/config.yml
+```
+
+Expected: two URLs, both naming your organization, and no `{{ORG_LOGIN}}` left.
+
+Commit it — it belongs to Lab 00:
+
+```bash
+git add .github/ISSUE_TEMPLATE/config.yml
+git commit -m "chore: personalise issue template links for this environment"
 ```
 
 ---
@@ -1885,6 +2108,10 @@ bash curriculum/labs/00-setup/verify.sh
 ```
 
 All assertions must pass before you start Lab 01.
+
+From here on, every command in this curriculum reads its target from
+`env.sh`. If you open a new terminal, run `source curriculum/scripts/env.sh`
+again before running a lab.
 
 <!-- produced-by: Lab 00 — setup -->
 ````
@@ -2137,21 +2364,34 @@ Structure: three tables — **Required** (used by a lab; the lab is blocked with
 
 Required tools:
 
-| Tool | Lab | Windows install | Fallback |
-|---|---|---|---|
-| `gh` | all | `winget install GitHub.cli` | already installed |
-| `act` | 06 | `choco install act` | read the workflow; debug in CI instead |
-| `actionlint` | 06, 08 | `go install github.com/rhysd/actionlint/cmd/actionlint@latest` | `docker run --rm -v "$PWD:/repo" rhysd/actionlint:latest` |
-| `zizmor` | 06 | `pip install zizmor` | `uvx zizmor` |
-| `gitleaks` | 11 | `choco install gitleaks` | `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest` |
-| `osv-scanner` | 11 | `go install github.com/google/osv-scanner/cmd/osv-scanner@latest` | `pnpm audit --audit-level=high` |
-| `semgrep` | 11 | `pip install semgrep` | `docker run --rm -v "$PWD:/repo" semgrep/semgrep:latest` |
-| `lefthook` | 06 | `pnpm add -D lefthook` | git hooks via `core.hooksPath` |
-| `commitlint` | 05, 06 | `pnpm add -D @commitlint/cli @commitlint/config-conventional` | none needed — CI enforces it |
+| Tool | Lab | Windows install | macOS/Linux install | Fallback |
+|---|---|---|---|---|
+| **Git for Windows (Git Bash)** | all | `winget install Git.Git` | `brew install git` | run the kit in WSL2, or in the devcontainer |
+| **Node.js 24** | all | `winget install OpenJS.NodeJS` | `nvm install 24` | use the devcontainer (`.devcontainer/`) |
+| **pnpm 10** | all | `corepack enable && corepack prepare pnpm@10 --activate` | `corepack enable && corepack prepare pnpm@10 --activate` | `npm i -g pnpm@10` |
+| `gh` | all | `winget install GitHub.cli` | `brew install gh` | already installed |
+| `act` | 06 | `choco install act` | `brew install act` | read the workflow; debug in CI instead |
+| `actionlint` | 06, 08 | `go install github.com/rhysd/actionlint/cmd/actionlint@latest` | `go install github.com/rhysd/actionlint/cmd/actionlint@latest` | `docker run --rm -v "$PWD:/repo" rhysd/actionlint:latest` |
+| `zizmor` | 06 | `pip install zizmor` | `pipx install zizmor` | `uvx zizmor` |
+| `gitleaks` | 11 | `choco install gitleaks` | `brew install gitleaks` | `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest` |
+| `osv-scanner` | 11 | `go install github.com/google/osv-scanner/cmd/osv-scanner@latest` | `go install github.com/google/osv-scanner/cmd/osv-scanner@latest` | `pnpm audit --audit-level=high` |
+| `semgrep` | 11 | `pip install semgrep` | `pipx install semgrep` | `docker run --rm -v "$PWD:/repo" semgrep/semgrep:latest` |
+| `lefthook` | 06 | `pnpm add -D lefthook` | `pnpm add -D lefthook` | git hooks via `core.hooksPath` |
+| `commitlint` | 05, 06 | `pnpm add -D @commitlint/cli @commitlint/config-conventional` | `pnpm add -D @commitlint/cli @commitlint/config-conventional` | none needed — CI enforces it |
 
-Note in the doc: `go install` writes to `$(go env GOPATH)/bin`, which on this
-machine is `C:\Users\Administrator.DESKTOP-FD22H2J\go\bin` and must be on
-`PATH`.
+Note in the doc, and state it before the table: **the shell is part of the
+toolchain.** Every `curriculum/scripts/*.sh` file and every lab's `verify.sh` is
+a Bash 4 script and runs under the Git Bash that ships with Git for Windows.
+Always invoke one as `bash path/to/script.sh` — do not rely on the executable
+bit, which git does not record on Windows, so `./script.sh` works for one
+person and fails for the next. Nothing in the kit needs WSL and nothing needs
+a Linux container. Cross-reference `curriculum/PORTABILITY.md`.
+
+Note in the doc: `go install` writes to `$(go env GOPATH)/bin`. On Windows that
+is `%USERPROFILE%\go\bin`; on macOS and Linux it is `$HOME/go/bin`. It must be
+on `PATH` — check with `go env GOPATH` and add the `bin` directory to your
+shell profile. Never hard-code the path: it depends on the account, not on the
+repository.
 
 Recommended tools: Renovate, `syft`, `cosign`, `sops`+`age`, `delta`, `bat`,
 `gh` extensions (`gh-dash`, `gh-skyline`, `gh-poi` — install with
@@ -2504,7 +2744,7 @@ Authoring the prose is the deliverable of each task.
 
 **Interfaces:**
 - Consumes: `curriculum/setup.md` (the runbook), `env.sh`, `verify-harness.sh`
-- Produces: the environment itself — org `xghcollab-emu`, teams, three repos, the teammate account, the transferred lab repo
+- Produces: the environment itself — the emulated organization (`$ORG_LOGIN`), teams, three repos, the teammate account, the transferred lab repo
 
 - [ ] **Step 1: Write `README.md`**
 
@@ -2525,9 +2765,11 @@ Tasks:
    End it with the `<!-- produced-by: Lab 00 — setup -->` footer.
 
 Success criteria:
-- `gh api orgs/xghcollab-emu` succeeds; three teams exist; the teammate is an
+- `gh api "orgs/$ORG_LOGIN"` succeeds; three teams exist; the teammate is an
   org member and in `team-core`; the three sibling repos exist; the lab repo
   is owned by the org; `gh auth status` lists two accounts.
+- `.github/ISSUE_TEMPLATE/config.yml` names your organization and contains no
+  `{{ORG_LOGIN}}` placeholder.
 - `docs/onboarding/01-first-week.md` exists, ends with the correct footer, and
   contains the word "team" at least three times.
 
@@ -2545,9 +2787,11 @@ Resume point: `git rev-parse HEAD` on `main` at the moment you started.
 
 Three levels:
 1. *Level 1 — Where to start:* "Everything you need is in `curriculum/setup.md`. Do
-   section 0 first — the transport fix there stops a confusing failure later."
+   section 0 first — §0.0 resolves the names your environment uses (your
+   organization and your teammate are both derived from your own account), and
+   the transport fix in §0.1 stops a confusing failure later."
 2. *Level 2 — The specific bit you are stuck on:* "The transfer command is
-   `gh api --method POST repos/lemonheadhs/xghcollab/transfer -f new_owner=xghcollab-emu`,
+   `gh api --method POST repos/$GITHUB_USER/xghcollab/transfer -f new_owner=$ORG_LOGIN`,
    and afterwards your local `origin` still points at the old URL until you run
    `git remote set-url`."
 3. *Level 3 — The check that will tell you you are done:* "Run
@@ -3094,7 +3338,7 @@ but `main` moved underneath it."
    `path`, `line` and `side`. Get the commit id from
    `gh pr view <n> --json headRefOid --jq .headRefOid`."
 2. "`gh auth switch --user $TEACHME` changes the active account for every
-   later `gh` call. `gh auth switch --user lemonheadhs` switches back. For one
+   later `gh` call. `gh auth switch --user "$GITHUB_USER"` switches back. For one
    command only: `GH_TOKEN=\"$(gh auth token --user $TEACHME)\" gh pr review <n> --approve`."
 3. "If `gh pr review --approve` reports that you cannot approve your own pull
    request, that is the answer to task 5 — you are still signed in as the
@@ -3570,7 +3814,7 @@ git commit -m "docs: add Lab 06 - CI as the merge gate"
 **Files:** `curriculum/labs/07-ownership-codeowners/{README.md,hints.md,verify.sh}`
 
 **Interfaces:**
-- Consumes: `@xghcollab-emu/team-core` etc. — the teams created in Lab 00
+- Consumes: `@$ORG_LOGIN/team-core` etc. — the teams created in Lab 00
 - Produces: `.github/CODEOWNERS`, a `codeowner-approval` CI job, `docs/runbooks/code-ownership.md`
 
 - [ ] **Step 1: Write `README.md`**
@@ -3579,19 +3823,22 @@ Scenario: *"`src/domain/` is core money logic. A change there should not merge
 without someone from the core team looking at it."*
 
 Tasks:
-1. Write `.github/CODEOWNERS`:
+1. Write `.github/CODEOWNERS`. A team handle must name your organization
+   literally — a file committed to git cannot read a shell variable — so
+   substitute `{{ORG_LOGIN}}` with your organization's login (`$ORG_LOGIN` from
+   `curriculum/scripts/env.sh`):
    ```
    # Default owner for everything in this repository.
-   *                               @xghcollab-emu/team-platform
+   *                               @{{ORG_LOGIN}}/team-platform
 
    # Core money logic. Last match wins, so this overrides the rule above.
-   /src/domain/                   @xghcollab-emu/team-core
+   /src/domain/                   @{{ORG_LOGIN}}/team-core
 
    # Operational documentation.
-   /docs/runbooks/                @xghcollab-emu/team-platform
+   /docs/runbooks/                @{{ORG_LOGIN}}/team-platform
 
    # The training overlay.
-   /curriculum/                   @xghcollab-emu/team-web
+   /curriculum/                   @{{ORG_LOGIN}}/team-web
    ```
    Note the ordering rule — **the last matching pattern wins**. Deliberately
    include a rule that is overridden by a later one, and prove which applies by
@@ -3636,10 +3883,14 @@ self-built CI check is worth writing.
 1. "CODEOWNERS must be in `.github/CODEOWNERS`, `docs/CODEOWNERS` or the root
    `CODEOWNERS`. Only `.github/CODEOWNERS` is versioned alongside everything
    else."
-2. "To prove which pattern wins, open a PR that touches both `/src/domain/`
+2. "A team handle must name your organization: `@your-org/team-core`. A file
+   committed to git cannot read a shell variable, so type your organization's
+   login literally — `source curriculum/scripts/env.sh` and then
+   `echo $ORG_LOGIN` gives it to you."
+3. "To prove which pattern wins, open a PR that touches both `/src/domain/`
    and `/docs/runbooks/` and look at the **Reviewers** box on the PR — GitHub
    shows the resolved owner."
-3. "The API for existing review requests:
+4. "The API for existing review requests:
    `gh api repos/$REPO_SLUG/pulls/<n>/requested_reviewers --jq
    '.users[].login, .teams[].slug'`."
 
@@ -4050,8 +4301,8 @@ Duplicating it is forbidden. You are not on that team. What now?"*
 Tasks:
 1. **Search before you build.**
    ```bash
-   gh search code "taxRateBps" --owner xghcollab-emu
-   gh search repos "tax" --owner xghcollab-emu
+   gh search code "taxRateBps" --owner "$ORG"
+   gh search repos "tax" --owner "$ORG"
    ```
    Record the search you ran and what you found. In a real enterprise this is
    why *Internal Repositories* — org-wide read access to every repository —
@@ -4147,7 +4398,7 @@ fi
 
 # 3. The consumer depends on it
 consumer_pkg="$(api "repos/${REPO_WEB_APP}/contents/package.json" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
-if printf '%s' "$consumer_pkg" | grep -qE '"(@xghcollab-emu/|github:)'; then
+if printf '%s' "$consumer_pkg" | grep -qE "\"(@${ORG_LOGIN}/|github:)"; then
   ok "the consumer depends on the shared package"
 else
   bad "the consumer depends on the shared package" "a shared dependency in package.json" "(not found)"
@@ -4542,12 +4793,13 @@ immediately before it starts.**
 
 - [ ] **Step 1: Confirm with the user**
 
-State plainly what will happen: a GitHub organization `xghcollab-emu` will be
-created under their account; a second GitHub account will be created by **them**
-(not by the agent) for the teammate simulator; the lab repository will be
-**transferred** into the organization, changing its URL to
-`github.com/xghcollab-emu/xghcollab` (the old URL redirects permanently); and
-three sibling repositories will be created. Ask for explicit confirmation.
+State plainly what will happen: a GitHub organization named `$ORG_LOGIN`
+(your own handle plus `-emu`) will be created under their account; a second
+GitHub account will be created by **them** (not by the agent) for the teammate
+simulator; the lab repository will be **transferred** into the organization,
+changing its URL to `github.com/$ORG_LOGIN/xghcollab` (the old URL redirects
+permanently); and three sibling repositories will be created. Ask for explicit
+confirmation.
 
 - [ ] **Step 2: The user creates the teammate account**
 
@@ -4603,13 +4855,20 @@ created and deleted.
 
 - [ ] **Step 1: Create the rehearsal organization and mirror the repositories**
 
+Resolve the names first — the rehearsal organization is derived from your
+account, exactly like the learner environment:
+
 ```bash
-gh api --method POST orgs -f login=xghcollab-rehearsal -f profile_name=xghcollab-rehearsal
-gh repo create xghcollab-rehearsal/xghcollab   --public
-gh repo create xghcollab-rehearsal/platform-api --public --add-readme
-gh repo create xghcollab-rehearsal/shared-lib   --public --add-readme
-gh repo create xghcollab-rehearsal/web-app      --public --add-readme
-gh api --method PUT orgs/xghcollab-rehearsal/members/nwind-alex --jq .state
+source curriculum/scripts/env.sh
+```
+
+```bash
+gh api --method POST orgs -f "login=${REHEARSAL_ORG}" -f "profile_name=${REHEARSAL_ORG}"
+gh repo create "${REHEARSAL_ORG}/xghcollab"   --public
+gh repo create "${REHEARSAL_ORG}/platform-api" --public --add-readme
+gh repo create "${REHEARSAL_ORG}/shared-lib"   --public --add-readme
+gh repo create "${REHEARSAL_ORG}/web-app"      --public --add-readme
+gh api --method PUT "orgs/${REHEARSAL_ORG}/members/${TEACHME}" --jq .state
 ```
 
 Create the same three teams and grant the same access, mirroring `env.sh`.
@@ -4617,7 +4876,7 @@ Create the same three teams and grant the same access, mirroring `env.sh`.
 - [ ] **Step 2: Push the kit into the rehearsal repository**
 
 ```bash
-git remote add rehearsal https://github.com/xghcollab-rehearsal/xghcollab.git
+git remote add rehearsal "https://github.com/${REHEARSAL_ORG}/xghcollab.git"
 git push rehearsal main
 ```
 
@@ -4627,8 +4886,8 @@ For labs 01 through 12, in order, run the lab's tasks with the environment
 overridden:
 
 ```bash
-export REPO_SLUG=xghcollab-rehearsal/xghcollab
-export ORG=xghcollab-rehearsal
+export REPO_SLUG="${REHEARSAL_ORG}/xghcollab"
+export ORG="${REHEARSAL_ORG}"
 ```
 
 Perform each lab's tasks as described, then run that lab's `verify.sh`. **Any
@@ -4640,7 +4899,7 @@ Record every defect in a list. The goal is zero failures.
 - [ ] **Step 4: Verify the whole chain**
 
 ```bash
-REPO_SLUG=xghcollab-rehearsal/xghcollab ORG=xghcollab-rehearsal \
+REPO_SLUG="${REHEARSAL_ORG}/xghcollab" ORG="${REHEARSAL_ORG}" \
   bash curriculum/labs/verify-all.sh
 ```
 Expected: every lab reports PASS.
@@ -4648,7 +4907,7 @@ Expected: every lab reports PASS.
 - [ ] **Step 5: Delete the rehearsal organization**
 
 ```bash
-gh api --method DELETE orgs/xghcollab-rehearsal
+gh api --method DELETE "orgs/${REHEARSAL_ORG}"
 git remote remove rehearsal
 ```
 
