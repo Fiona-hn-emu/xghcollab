@@ -152,7 +152,7 @@ This is the tool that produces `curriculum/enterprise-mapping.md`, and the tool 
 **Interfaces:**
 - Consumes: `gh` authenticated with `repo`, `read:org`, `project`
 - Produces:
-  - `env.sh` — exports `GITHUB_USER` (your account, auto-detected from the active `gh` session), `ORG_LOGIN` (the emulated organization, derived from it), `TEACHME` (the teammate handle, derived from it), `REHEARSAL_ORG`, `REPO_SLUG`, `ORG`, `REPO`, `OWNER`, `TEAM_CORE`, `TEAM_PLATFORM`, `TEAM_WEB`, `LAB_PREFIX`, `PROBE_JSON` (path to write results)
+  - `env.sh` — exports `XGH_TIER` (which environment is targeted: `build`, `learner` or `rehearsal`), `GITHUB_USER` (your account, auto-detected from the active `gh` session), `ORG_LOGIN` (the organization the current tier targets, derived from it), `TEACHME` (the teammate handle, derived from it), `REHEARSAL_ORG`, `REPO_SLUG`, `ORG`, `REPO`, `OWNER`, `TEAM_CORE`, `TEAM_PLATFORM`, `TEAM_WEB`, `LAB_PREFIX`, `PROBE_JSON` (path to write results), `REPO_API`, `REPO_SHARED`, `REPO_WEB_APP` (the three sibling repositories, derived from `ORG`)
   - `probe-capabilities.sh` — exits 0 if the probe ran; writes a JSON document to `$PROBE_JSON`; prints a human-readable table
 
 - [ ] **Step 1: Create `curriculum/scripts/env.sh`**
@@ -161,16 +161,34 @@ This is the tool that produces `curriculum/enterprise-mapping.md`, and the tool 
 #!/usr/bin/env bash
 # 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
 # Single source of truth for which GitHub environment the labs target.
+#
 # Override any value by exporting it before running a lab, e.g.
 #   REPO_SLUG=my-org/xghcollab bash curriculum/labs/05-branch-rules/verify.sh
+#   XGH_TIER=rehearsal    bash curriculum/labs/verify-all.sh
 #
 # Nothing here is tied to one person or one machine. Your GitHub identity is
 # resolved at run time, and the organization and teammate names are namespaced
 # by it — GitHub organization logins and usernames share one global namespace,
 # so two people running this curriculum can never collide.
 
-# Your own GitHub account, taken from the active `gh` session. Export
-# GITHUB_USER=<your-handle> before sourcing this file to skip the lookup.
+# Callers must source this file as `source "${SCRIPT_DIR}/env.sh" || exit 1`,
+# so that a failure here aborts the calling script instead of letting it run
+# on with an unset identity.
+#
+# Which environment the labs target:
+#   build     - this repository, wherever you cloned it
+#   learner   - the emulated organization you create in Lab 00 (the default)
+#   rehearsal - the throwaway organization the labs are rehearsed in
+# The tier picks the organization and the repository; every other name below is
+# derived from those two, so one switch retargets the whole kit.
+: "${XGH_TIER:=learner}"
+
+# Your own GitHub account, taken from the active `gh` session.
+#
+# This is resolved ONCE per shell and then frozen: the kit always runs as you.
+# To act as the teammate for a single command, do NOT switch accounts — use
+#   GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve
+# Export GITHUB_USER=<your-handle> before sourcing to skip the lookup.
 : "${GITHUB_USER:=$(gh api user --jq .login 2>/dev/null || true)}"
 if [ -z "${GITHUB_USER}" ]; then
   printf 'env.sh: cannot determine your GitHub account.\n' >&2
@@ -179,17 +197,44 @@ if [ -z "${GITHUB_USER}" ]; then
 fi
 export GITHUB_USER
 
-# The emulated organization and the teammate simulator, namespaced by your
-# account so they are globally unique. Truncated to 32 characters to stay
-# inside GitHub's 39-character limit for organization logins and usernames.
-: "${ORG_LOGIN:=${GITHUB_USER:0:32}-emu}"
-: "${TEACHME:=${GITHUB_USER:0:32}-mate}"
-: "${REHEARSAL_ORG:=${GITHUB_USER:0:32}-rehearsal}"
-export ORG_LOGIN TEACHME REHEARSAL_ORG
+# Bases for the derived names. GitHub organization logins and usernames are at
+# most 39 characters and cannot contain consecutive hyphens, so each base is
+# truncated to leave room for its suffix and then stripped of a trailing
+# hyphen. "-emu" is 4 characters, "-mate" is 5, "-rehearsal" is 10.
+_org_base="${GITHUB_USER:0:32}";     _org_base="${_org_base%-}"
+_teach_base="${GITHUB_USER:0:32}";    _teach_base="${_teach_base%-}"
+_rehearse_base="${GITHUB_USER:0:29}"; _rehearse_base="${_rehearse_base%-}"
 
-# Which repository the labs target. ORG and REPO are derived from it, so
-# overriding REPO_SLUG alone retargets the whole kit.
-: "${REPO_SLUG:=${ORG_LOGIN}/xghcollab}"
+# The teammate simulator account, and the throwaway rehearsal organization.
+# Both are derived from your own handle so they are globally unique.
+: "${TEACHME:=${_teach_base}-mate}"
+: "${REHEARSAL_ORG:=${_rehearse_base}-rehearsal}"
+
+case "$XGH_TIER" in
+  build)
+    # This repository, wherever it was cloned. Ask `gh` rather than assume.
+    : "${ORG_LOGIN:=${_org_base}-emu}"
+    : "${REPO_SLUG:=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null || true)}"
+    : "${REPO_SLUG:=${GITHUB_USER}/xghcollab}"
+    ;;
+  learner)
+    : "${ORG_LOGIN:=${_org_base}-emu}"
+    : "${REPO_SLUG:=${ORG_LOGIN}/xghcollab}"
+    ;;
+  rehearsal)
+    : "${ORG_LOGIN:=${REHEARSAL_ORG}}"
+    : "${REPO_SLUG:=${ORG_LOGIN}/xghcollab}"
+    ;;
+  *)
+    printf 'env.sh: unknown XGH_TIER=%s (build|learner|rehearsal)\n' "$XGH_TIER" >&2
+    return 1 2>/dev/null || exit 1
+    ;;
+esac
+
+# The rest of the repository coordinates. ORG and REPO are derived from
+# REPO_SLUG, so overriding REPO_SLUG alone still retargets the kit — and every
+# name below is derived from ORG, so the sibling repositories always follow the
+# organization the tier selected.
 : "${ORG:=${REPO_SLUG%%/*}}"
 : "${REPO:=${REPO_SLUG##*/}}"
 : "${OWNER:=${ORG}}"
@@ -197,8 +242,12 @@ export ORG_LOGIN TEACHME REHEARSAL_ORG
 : "${TEAM_PLATFORM:=team-platform}"
 : "${TEAM_WEB:=team-web}"
 : "${LAB_PREFIX:=lab:}"
-: "${PROBE_JSON:=${TMPDIR:-/tmp}/xghcollab-capabilities.json}"
 
+# Where the capability probe writes its results. Unique per run, so two
+# concurrent probes cannot interleave, and under a writable temp directory.
+: "${PROBE_JSON:=${TMPDIR:-${TMP:-/tmp}}/xghcollab-capabilities-$$-${XGH_TIER}.json}"
+
+export XGH_TIER ORG_LOGIN TEACHME REHEARSAL_ORG
 export REPO_SLUG ORG REPO OWNER TEAM_CORE TEAM_PLATFORM TEAM_WEB LAB_PREFIX PROBE_JSON
 
 # Where the three org repositories live, for the InnerSource lab.
@@ -260,9 +309,26 @@ echo "JSON written to ${PROBE_JSON}"
 
 Run:
 ```bash
+XGH_TIER=build bash curriculum/scripts/probe-capabilities.sh
+```
+Expected: the script runs to completion and prints a table. The `build` tier points the
+probe at **this** repository, wherever you cloned it, so the repository-level rows
+report the real state of your checkout. The organization-level rows target an
+organization that does not exist yet (`$ORG_LOGIN` — your emulated org is not created
+until Lab 00) and will report `BLOCKED`; that is expected before Lab 00 runs. The
+`projects` row will report `BLOCKED` with the message about the missing `read:project`
+scope, because the token does not yet carry it.
+
+Run it a second time with no tier set:
+
+```bash
 bash curriculum/scripts/probe-capabilities.sh
 ```
-Expected: the script runs to completion and prints a table. Rows whose `gh` call targets an organization that does not exist yet (`$ORG_LOGIN` — your emulated org is not created until Lab 00) will report `BLOCKED` — that is expected before Lab 00 runs. The `projects` row will report `BLOCKED` with the message about the missing `read:project` scope, because the token does not yet carry it.
+
+Expected: the same table, except the repository-level rows now target
+`${ORG_LOGIN}/xghcollab`, which does not exist yet, so they report `BLOCKED` too.
+That is the point of the two tiers — it shows what the labs will see before and
+after the transfer.
 
 - [ ] **Step 4: Commit**
 
@@ -305,10 +371,11 @@ from the answer:
 | Variable | Meaning | Default |
 |---|---|---|
 | `GITHUB_USER` | your GitHub account | detected from the active `gh` session |
-| `ORG_LOGIN` | the emulated organization | `${GITHUB_USER}-emu` |
-| `TEACHME` | the teammate simulator account | `${GITHUB_USER}-mate` |
-| `REHEARSAL_ORG` | the throwaway rehearsal organization | `${GITHUB_USER}-rehearsal` |
+| `ORG_LOGIN` | the organization the current tier targets | `${GITHUB_USER:0:32}-emu` |
+| `TEACHME` | the teammate simulator account | `${GITHUB_USER:0:32}-mate` |
+| `REHEARSAL_ORG` | the throwaway rehearsal organization | `${GITHUB_USER:0:29}-rehearsal` |
 | `REPO_SLUG` | the repository the labs target | `${ORG_LOGIN}/xghcollab` |
+| `XGH_TIER` | which environment is targeted | `learner` (also `build`, `rehearsal`) |
 
 **Why the names are derived rather than fixed.** GitHub organization logins and
 usernames share a single global namespace. If this curriculum hard-coded
@@ -316,14 +383,40 @@ usernames share a single global namespace. If this curriculum hard-coded
 would fail at Lab 00 with a name-taken error. Deriving the names from your
 account makes a collision impossible, and means a fork works with no edit at all.
 
+**Why the bases are truncated.** GitHub organization logins and usernames are at
+most 39 characters, so each base is cut to leave room for its suffix — 32 for
+`-emu` (36 characters) and `-mate` (37), 29 for `-rehearsal` (39). A trailing
+hyphen is then stripped, because GitHub rejects two hyphens in a row.
+
 To pin your identity for a whole terminal session and skip the lookup:
 
 ```bash
 export GITHUB_USER="$(gh api user --jq .login)"
 ```
 
-`env.sh` reads the **active** `gh` session. If you have switched to the
-teammate simulator, switch back before running lab scripts.
+**The kit always runs as you.** `GITHUB_USER` is resolved once per shell and
+then frozen, so `gh auth switch --user "$TEACHME"` does **not** change what the
+labs target — they keep pointing at your own organization, which is what you
+want. To act as the teammate for a single command, do not switch accounts: pass
+the teammate's token instead.
+
+```bash
+GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve
+```
+
+**Which environment is targeted.** `XGH_TIER` picks the organization and the
+repository; every other name is derived from those two, so one switch retargets
+the whole kit:
+
+| Tier | Targets |
+|---|---|
+| `learner` (default) | the emulated organization you create in Lab 00 |
+| `build` | this repository, wherever you cloned it |
+| `rehearsal` | the throwaway organization the labs are rehearsed in |
+
+```bash
+XGH_TIER=rehearsal bash curriculum/labs/verify-all.sh
+```
 
 ## 2. Local paths are found, never assumed
 
@@ -342,10 +435,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 ## 3. Static files that must name the organization use a placeholder
 
-A file committed to the repository cannot read a shell variable. Where one must
-name the organization — `.github/ISSUE_TEMPLATE/config.yml` — it carries
-`{{ORG_LOGIN}}`, and `curriculum/setup.md` substitutes the real value once,
-during Lab 00.
+A file committed to the repository cannot read a shell variable. Every such file
+carries a `{{ORG_LOGIN}}` placeholder instead of a literal, and the value is
+substituted once:
+
+| File | Written by | Placeholder substituted |
+|---|---|---|
+| `.github/ISSUE_TEMPLATE/config.yml` | the kit (Task 2.2) | `curriculum/setup.md` §4.5, during Lab 00 |
+| `.github/CODEOWNERS` | you, in Lab 07 | you, when you write the file |
+
+If you add a file that must name the organization, give it the same
+placeholder — never a literal login.
 
 ## 4. Every script is Bash, and runs under Git Bash on Windows
 
@@ -1831,9 +1931,25 @@ It sets these, and you can override any of them by exporting first:
 | Variable | What it is | Default |
 |---|---|---|
 | `GITHUB_USER` | your GitHub account | detected from the active `gh` session |
-| `ORG_LOGIN` | the organization you will create in §2 | `${GITHUB_USER}-emu` |
-| `TEACHME` | the teammate simulator account you will create in §1 | `${GITHUB_USER}-mate` |
+| `ORG_LOGIN` | the organization you will create in §2 | `${GITHUB_USER:0:32}-emu` |
+| `TEACHME` | the teammate simulator account you will create in §1 | `${GITHUB_USER:0:32}-mate` |
+| `REHEARSAL_ORG` | the throwaway organization the labs are rehearsed in | `${GITHUB_USER:0:29}-rehearsal` |
 | `REPO_SLUG` | the repository the labs target | `${ORG_LOGIN}/xghcollab` |
+| `XGH_TIER` | which environment is targeted | `learner` |
+
+The bases are truncated so the suffix still fits inside GitHub's 39-character
+limit, and a trailing hyphen is stripped because GitHub rejects two hyphens in
+a row.
+
+**The kit always runs as you.** `GITHUB_USER` is resolved once per shell and
+then frozen, so switching `gh` to the teammate account does **not** change what
+the labs target — they keep pointing at your own organization, which is what
+you want. To act as the teammate for a single command, pass the teammate's
+token instead of switching accounts:
+
+```bash
+GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve
+```
 
 Check what you got:
 

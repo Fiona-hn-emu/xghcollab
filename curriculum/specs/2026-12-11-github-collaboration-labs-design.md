@@ -27,7 +27,7 @@ run time by `curriculum/scripts/env.sh`:
 
 | Name | Was | Now |
 |---|---|---|
-| the learner's account | a literal (`lemonheadhs`) | `$GITHUB_USER`, detected from the active `gh` session |
+| the learner's account | a literal (`your-handle`) | `$GITHUB_USER`, detected from the active `gh` session |
 | the emulated organization | `xghcollab-emu` | `$ORG_LOGIN` = `${GITHUB_USER}-emu` |
 | the teammate simulator | `nwind-alex` | `$TEACHME` = `${GITHUB_USER}-mate` |
 | the rehearsal organization | `xghcollab-rehearsal` | `$REHEARSAL_ORG` = `${GITHUB_USER}-rehearsal` |
