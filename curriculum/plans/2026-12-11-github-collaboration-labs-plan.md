@@ -700,7 +700,7 @@ git commit -m "docs: state the portability contract for forks and other machines
 
 **Files:**
 - Create: `package.json`
-- Create: `pnpm-workspace.yaml`
+- Create: `pnpm-lock.yaml` (produced by `pnpm add`; the authoritative pin)
 - Create: `tsconfig.json`
 - Create: `tsconfig.build.json`
 - Create: `eslint.config.js`
@@ -715,20 +715,7 @@ git commit -m "docs: state the portability contract for forks and other machines
 - Consumes: nothing
 - Produces: npm scripts `build`, `typecheck`, `lint`, `lint:fix`, `format`, `format:check`, `test`, `test:watch`, `test:coverage`, `verify`; a strict ESM TypeScript project rooted at `src/`
 
-- [ ] **Step 1: Initialise the package and install the toolchain**
-
-```bash
-# Run from the repository root — the directory that holds package.json.
-# From anywhere inside the clone, find it with: git rev-parse --show-toplevel
-pnpm init
-pnpm add -D typescript@^5 vitest@^3 @vitest/coverage-v8@^3 eslint@^9 @eslint/js@^9 typescript-eslint@^8 \
-  prettier@^3 eslint-config-prettier@^10 eslint-plugin-prettier@^5 @types/node@^24 \
-  @commitlint/cli@^19 @commitlint/config-conventional@^19
-```
-
-> The `pnpm-lock.yaml` produced here is the authoritative pin. The plan deliberately specifies package *ranges* rather than exact versions, because a stale exact version in a plan goes stale the moment the registry moves. Do not hand-edit the lockfile.
-
-- [ ] **Step 2: Write `package.json`**
+- [ ] **Step 1: Write `package.json`**
 
 ```json
 {
@@ -750,11 +737,38 @@ pnpm add -D typescript@^5 vitest@^3 @vitest/coverage-v8@^3 eslint@^9 @eslint/js@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm test:coverage",
     "commitlint": "commitlint --edit"
   }
 }
 ```
+
+- [ ] **Step 2: Install the toolchain**
+
+```bash
+# Run from the repository root — the directory that holds package.json.
+# From anywhere inside the clone, find it with: git rev-parse --show-toplevel
+pnpm init
+pnpm add -D typescript@^5 vitest@^3 @vitest/coverage-v8@^3 eslint@^9 @eslint/js@^9 typescript-eslint@^8 \
+  prettier@^3 eslint-config-prettier@^10 eslint-plugin-prettier@^5 @types/node@^24 \
+  @commitlint/cli@^19 @commitlint/config-conventional@^19
+```
+
+> **Write `package.json` before installing anything.** `pnpm add` adds to the
+> manifest it finds. Install first and then write `package.json` by hand, and
+> you replace the resolved `devDependencies` with nothing — the next
+> `pnpm install` then prunes the entire toolchain out of `node_modules` and out
+> of the lockfile, and every later command (`pnpm typecheck`, `pnpm lint`,
+> `pnpm test`) fails with "command not found".
+
+> The `pnpm-lock.yaml` produced here is the authoritative pin. The plan deliberately specifies package *ranges* rather than exact versions, because a stale exact version in a plan goes stale the moment the registry moves. Do not hand-edit the lockfile.
+>
+> **One dependency is deliberately old.** `minimist@1.2.5` is pinned to a version
+> with a published advisory (GHSA-xvch-5gv4-984h, prototype pollution). It is
+> not used by the substrate — it exists so that Lab 11 has a Dependabot pull
+> request to open, which the spec requires of the seed. Its severity is
+> *moderate*, so Lab 06's `pnpm audit --audit-level=high` gate does not trip on
+> it; confirm that with `pnpm audit` before Lab 06 runs.
 
 - [ ] **Step 3: Write `tsconfig.json`**
 
@@ -882,13 +896,14 @@ coverage
 node_modules
 pnpm-lock.yaml
 curriculum/specs
+curriculum/plans
+.superpowers
 ```
 
-`pnpm-workspace.yaml`:
-```yaml
-packages:
-  - '.'
-```
+> `curriculum/plans` is here because the plan is a tracked document: without
+> it, `pnpm format:check` checks the plan itself, the baseline CI is red on
+> the very first push, and `pnpm format` rewrites a 4 900-line file whose
+> "Source: … plan lines N–M" citations every other task quotes.
 
 `.npmrc`:
 ```
@@ -904,7 +919,16 @@ export default {
     'type-enum': [
       2,
       'always',
-      ['feat', 'fix', 'docs', 'style', 'refactor', 'perf', 'test', 'build', 'ci', 'chore', 'revert'],
+      [
+        'feat',
+        'fix',
+        'refs',
+        'docs',
+        'test',
+        'chore',
+        'perf',
+        'ci',
+      ],
     ],
   },
 };
@@ -924,7 +948,7 @@ Expected: `typecheck` reports no errors (there is no source yet), `lint` passes,
 - [ ] **Step 9: Commit**
 
 ```bash
-git add package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json tsconfig.build.json \
+git add package.json pnpm-lock.yaml tsconfig.json tsconfig.build.json \
   eslint.config.js .prettierrc.json .prettierignore vitest.config.ts .npmrc commitlint.config.js
 git commit -m "chore: scaffold TypeScript toolchain for orders-api"
 ```
@@ -1204,7 +1228,7 @@ export function priceOrder(
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `pnpm test`
-Expected: PASS — 4 suites, 13 tests, 0 failures. Then `pnpm typecheck` and `pnpm lint` must also pass.
+Expected: PASS — 4 suites, 14 tests, 0 failures. Then `pnpm typecheck` and `pnpm lint` must also pass.
 
 - [ ] **Step 5: Commit**
 
@@ -1218,14 +1242,17 @@ git commit -m "feat: add orders domain layer with tax, discount and pricing rule
 ### Task 1.3: Application layer — including the planted CSV-injection flaw
 
 **Files:**
+- Create: `src/infra/orderRepository.ts`
+- Create: `src/infra/inMemoryOrderRepository.ts`
 - Create: `src/application/placeOrder.ts`
 - Create: `src/application/exportReport.ts`
-- Create: `src/application/placeOrder.test.ts`
+- Create: "src/application/placeOrder.test.ts"
 - Create: `src/application/exportReport.test.ts`
 
 **Interfaces:**
-- Consumes: `Order`, `OrderLine`, `createOrder` from `src/domain/order.ts`; `PriceBreakdown`, `priceOrder` from `src/domain/pricing.ts`; `OrderRepository` from `src/infra/orderRepository.ts` (Task 1.4 — declare the interface in Task 1.4 but import it here; if Task 1.3 runs before 1.4, create `src/infra/orderRepository.ts` in this task with only the interface and move it in Task 1.4)
+- Consumes: `Order`, `OrderLine`, `createOrder` from `src/domain/order.ts`; `PriceBreakdown`, `priceOrder` from `src/domain/pricing.ts`
 - Produces:
+  - `src/infra/orderRepository.ts` and `src/infra/inMemoryOrderRepository.ts` — **this task owns both files**, because `placeOrder.test.ts` imports the class. There is exactly one order in which the phase can be built.
   - `placeOrder.ts`: `interface PlaceOrderCommand { id; customerId; region; lines: OrderLine[]; discountCode?: string }`, `interface PlaceOrderResult { order: Order; pricing: PriceBreakdown }`, `function placeOrder(cmd, repo, now?): PlaceOrderResult`
   - `exportReport.ts`: `function toCsv(orders: Order[]): string` — **deliberately unquoted**, see below
 
@@ -1298,9 +1325,58 @@ describe('toCsv', () => {
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `pnpm test`
-Expected: FAIL — `Failed to resolve import "./placeOrder.js"` and `./exportReport.js`.
+Expected: FAIL — `Failed to resolve url ./placeOrder.js (resolved id: ./placeOrder.js)`
+and the same for `./exportReport.js` (or equivalent — the wording varies by
+Vitest version). Note that the **first** unresolved import is usually
+`../infra/inMemoryOrderRepository.js`, not `./placeOrder.js`, because the
+repository port is created in Step 3 and the application layer imports it.
 
-- [ ] **Step 3: Write the implementations**
+- [ ] **Step 3: Write the repository port and its in-memory implementation**
+
+`src/infra/orderRepository.ts`:
+```ts
+import type { Order } from '../domain/order.js';
+
+export interface OrderRepository {
+  save(order: Order): void;
+  findById(id: string): Order | undefined;
+  findByCustomer(customerId: string): Order[];
+  all(): Order[];
+}
+```
+
+`src/infra/inMemoryOrderRepository.ts`:
+```ts
+import type { Order } from '../domain/order.js';
+import type { OrderRepository } from './orderRepository.js';
+
+export class InMemoryOrderRepository implements OrderRepository {
+  private readonly orders = new Map<string, Order>();
+
+  save(order: Order): void {
+    this.orders.set(order.id, order);
+  }
+
+  findById(id: string): Order | undefined {
+    return this.orders.get(id);
+  }
+
+  findByCustomer(customerId: string): Order[] {
+    return [...this.orders.values()].filter((o) => o.customerId === customerId);
+  }
+
+  all(): Order[] {
+    return [...this.orders.values()];
+  }
+}
+```
+
+
+> These two files come first, before the application layer, because
+> `placeOrder.test.ts` imports `InMemoryOrderRepository`. Task 1.4 owns only
+> `logger.ts`, `config.ts` and `index.ts`.
+
+- [ ] **Step 4: Write the implementations**
 
 `src/application/placeOrder.ts`:
 ```ts
@@ -1362,12 +1438,12 @@ export function toCsv(orders: Order[]): string {
 
 > **This is the planted flaw.** No cell is quoted or escaped, and no cell is neutralised against spreadsheet formula injection. A `customerId` of `Acme, Inc.` corrupts the row; a `customerId` of `=cmd|'/c calc'!A1` executes when the file is opened in Excel or Google Sheets. Lab 11 closes this. Do not "fix it while you're in here" — a curriculum with nothing left to find teaches nothing.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [ ] **Step 5: Run the tests to verify they pass**
 
 Run: `pnpm test`
-Expected: PASS — 6 suites, 17 tests, 0 failures.
+Expected: PASS — 6 suites, 18 tests, 0 failures.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 git add src/application src/infra
@@ -1379,8 +1455,6 @@ git commit -m "feat: add placeOrder use case and CSV report export"
 ### Task 1.4: Infrastructure layer
 
 **Files:**
-- Create: `src/infra/orderRepository.ts`
-- Create: `src/infra/inMemoryOrderRepository.ts`
 - Create: `src/infra/logger.ts`
 - Create: `src/infra/config.ts`
 - Create: `src/infra/logger.test.ts`
@@ -1447,44 +1521,6 @@ Run: `pnpm test`
 Expected: FAIL — unresolved imports `./logger.js` and `./config.js`.
 
 - [ ] **Step 3: Write the implementations**
-
-`src/infra/orderRepository.ts`:
-```ts
-import type { Order } from '../domain/order.js';
-
-export interface OrderRepository {
-  save(order: Order): void;
-  findById(id: string): Order | undefined;
-  findByCustomer(customerId: string): Order[];
-  all(): Order[];
-}
-```
-
-`src/infra/inMemoryOrderRepository.ts`:
-```ts
-import type { Order } from '../domain/order.js';
-import type { OrderRepository } from './orderRepository.js';
-
-export class InMemoryOrderRepository implements OrderRepository {
-  private readonly orders = new Map<string, Order>();
-
-  save(order: Order): void {
-    this.orders.set(order.id, order);
-  }
-
-  findById(id: string): Order | undefined {
-    return this.orders.get(id);
-  }
-
-  findByCustomer(customerId: string): Order[] {
-    return [...this.orders.values()].filter((o) => o.customerId === customerId);
-  }
-
-  all(): Order[] {
-    return [...this.orders.values()];
-  }
-}
-```
 
 `src/infra/logger.ts`:
 ```ts
@@ -1560,7 +1596,7 @@ export * from './infra/config.js';
 - [ ] **Step 4: Run the full verification**
 
 Run: `pnpm verify`
-Expected: `format:check`, `lint`, `typecheck` all pass; `test` reports 8 suites / 21 tests, 0 failures.
+Expected: `format:check`, `lint`, `typecheck` all pass; `test` reports 8 suites / 22 tests, 0 failures; `test:coverage` meets the thresholds above.
 
 - [ ] **Step 5: Commit**
 
