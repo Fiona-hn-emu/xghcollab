@@ -3704,6 +3704,12 @@ A lab file without that line fails the delivery gate, which greps every
 `main` when the lab started — the literal commit id, not the command that
 produces it.
 
+**From Lab 05 on, every pull request to `main` needs the teammate's
+approval** — as the second seat, after your last push. The Lab 05 ruleset
+requires one approving review *and* `require_last_push_approval`, so an
+approval given before your final commit does not count. If you have not swapped
+accounts, your PR will sit at "Expected — Waiting for review".
+
 **Every `verify.sh` follows this shape:**
 
 ```bash
@@ -5456,7 +5462,9 @@ Tasks:
    > most restrictive wins**. A looser ruleset can never relax a stricter one.
    Lab 05 step 5 already showed this. Now it costs you an incident.
 2. **Use the mechanism that actually works — the bypass list.** The `main`
-   ruleset has a bypass list. Add the on-call account. Ship the hotfix.
+   ruleset has a bypass list. Add the teammate to it exactly as Lab 05 did —
+   `actor_type: "User"`, `bypass_mode: "pull_request"` — so the bypass is a
+   recorded merge rather than a direct push. Ship the hotfix.
    **Every bypass is recorded** — find yours in the audit trail in Lab 12. That
    record is the difference between "we shipped fast" and "we shipped fast, and
    anyone can prove exactly who authorised it".
@@ -5492,6 +5500,10 @@ and strict where it must be strict.
 - [ ] **Step 2: Write `hints.md`**
 
 1. "Cut the release from the hotfix branch without merging:
+   Cut the release **before** you merge the hotfix. Head-branch auto-delete is
+   GitHub's default for new repositories, so once the pull request merges,
+   `hotfix/42-tax-rounding` is gone and there is nothing left to tag.
+
    `git switch hotfix/42-tax-rounding && gh release create v0.1.1 --target
    hotfix/42-tax-rounding --generate-notes`."
 2. "To reconcile, open a PR from `main` into your sprint branch:
@@ -5590,7 +5602,23 @@ Tasks:
 3. **Open a cross-repo pull request.** Both repositories are in the same
    organization and you have push access to both, so GitHub allows it:
    ```bash
-   git push "${ORG}:feat/42-export-report" "feat/42-export-report"
+   # Clone the source repository first - it is a different repository from the
+   # one you are standing in. Then work on a branch of it.
+   git clone "https://github.com/${ORG}/${REPO_API}.git" ../platform-api
+   cd ../platform-api
+   git checkout -b feat/42-export-report
+   # ... create the shared module here, and commit it ...
+   git push "https://github.com/${ORG}/${REPO_API}.git" "feat/42-export-report:feat/42-export-report"
+
+   > **Why the obvious form does not work.** `git push "${ORG}:feat/42-export-report"`
+   > looks like a `remote:branch` pair, but git parses a repository argument
+   > containing a `:` as a **URL** — so it tries to resolve a host named after
+   > your organization and fails. Write the URL and the refspec separately, as
+   > above.
+
+   > And do not skip the clone: without it you are still standing in the lab
+   > repository, and pushing its working copy would publish the entire
+   > `orders-api` tree into `platform-api`.
    gh pr create --repo "${REPO_WEB_APP}" \
      --base main --head "${ORG}:feat/42-export-report" \
      --title "[Lab 10] Share the tax table across repositories"
@@ -5666,6 +5694,8 @@ else
 fi
 
 # 2. The shared code was published
+# Needs the read:packages scope. Without it the API answers 403 and this
+# silently reports 0 - so the scope is refreshed in Lab 10's README.
 packages="$(api "orgs/${ORG}/packages?package_type=npm" | jq 'length' 2>/dev/null || echo 0)"
 if [ "${packages:-0}" -ge 1 ]; then
   ok "a package was published to GitHub Packages"
@@ -5712,7 +5742,10 @@ git commit -m "docs: add Lab 10 - innersource reuse across teams"
 
 **Interfaces:**
 - Consumes: the planted secret in `src/infra/config.ts` from Lab 08
-- Produces: `.github/workflows/codeql.yml`, `.github/workflows/security.yml`, `.semgrep/*.yml`, `docs/runbooks/security-incident.md`
+- Produces: `.github/workflows/codeql.yml`, `.semgrep/*.yml`, `docs/runbooks/security-incident.md`
+  (One workflow per scanner: CodeQL has its own, and the osv-scanner, gitleaks
+  and semgrep steps are added to `ci.yml`. There is no `security.yml` — a file
+  the verifier demanded and no step created would fail every run.)
 
 - [ ] **Step 1: Write `README.md`**
 
@@ -5751,7 +5784,8 @@ Tasks:
          - uses: github/codeql-action/analyze@v3
    ```
    Triage whatever it finds — in particular the **CSV-injection** flaw in
-   `src/application/exportReport.ts`, planted back in Lab 01.
+   `src/application/exportReport.ts` — the seed's `toCsv` carried the flaw,
+   and Lab 01 copied the unsafe pattern into `exportOrderCsv`.
    **If CodeQL does not flag it**, that is itself the lesson: coverage differs
    by engine, which is why teams run more than one. Write the Semgrep rule in
    task 4 to catch it deterministically, and fix the flaw:
@@ -5794,11 +5828,11 @@ Tasks:
    rules:
      - id: no-console-in-application
        message: console.log must not be used in application code.
-       severity: WARNING
+       severity: ERROR
        languages: [typescript, javascript]
        paths:
          include:
-           - "src/application/**"
+           - "src/**"
        pattern: console.log(...)
    ```
    Run it, wire it into `ci.yml`, and watch it fail on a deliberate violation.
@@ -5947,16 +5981,36 @@ Tasks:
    `docs/adr/ADR-0002-release-governance.md` alongside the governance model:
    which rulesets exist, who can bypass them, and what the emergency path is.
    End with `<!-- produced-by: Lab 12 — governance-drill -->`.
-3. **Offboarding drill — the EMU stand-in.** Remove the teammate from the
-   organization and all teams:
+3. **Offboarding drill — the EMU stand-in.** The order matters: remove them
+   from the **teams first**, then from the organization, then prove the access
+   is gone, and only then revoke the credential.
+
    ```bash
-   gh api --method DELETE orgs/$ORG/memberships/$TEACHME
-   gh api --method DELETE orgs/$ORG/teams/$TEAM_CORE/memberships/$TEACHME
+   # 1. Capture a token for the teammate, so you can prove access is gone
+   #    AFTER you remove them but BEFORE you revoke the credential.
+   TEACH_TOKEN="$(gh auth token --user "$TEACHME")"
+
+   # 2. Teams first. Removing the organization membership first leaves the
+   #    team memberships dangling, and the next DELETE answers 404.
+   gh api --method DELETE "orgs/$ORG/teams/$TEAM_CORE/memberships/$TEACHME"
+   gh api --method DELETE "orgs/$ORG/teams/$TEAM_WEB/memberships/$TEACHME"
+
+   # 3. Then the organization membership.
+   gh api --method DELETE "orgs/$ORG/memberships/$TEACHME"
+
+   # 4. Prove the access is gone, using the captured token.
+   GH_TOKEN="$TEACH_TOKEN" gh api "repos/$REPO_SLUG" --jq .full_name 2>&1 | head -2
+
+   # 5. Now revoke the credential.
+   gh auth logout --user "$TEACHME"
+
+   # 6. Re-invite them — the labs need them for a re-run.
+   gh api --method PUT "orgs/$ORG/memberships/$TEACHME" --jq .state
    ```
-   Revoke their token (in `gh`, `gh auth logout --user $TEACHME`, and in
-   GitHub Settings → Developer settings → Personal access tokens). Then prove
-   access is gone by trying an action as them. Then **re-invite them** — the
-   labs need them for a re-run.
+
+   Step 4 is the one that proves it: you cannot "try an action as them" once
+   the token is gone, so the credential has to outlive the removal — by
+   exactly one step.
    Write `docs/runbooks/offboarding.md`: the checklist a real enterprise runs
    when someone leaves. Note that on GHE with EMU, this is *automatic* on IdP
    deprovisioning; without EMU, "they still had access to three repositories" is
@@ -6017,6 +6071,11 @@ fi
 audit_out="$(bash curriculum/scripts/audit-trail.sh 2>/dev/null || true)"
 check_contains "the audit trail lists rulesets in force" "Rulesets in force" "$audit_out"
 check_contains "the audit trail lists deployments" "Deployments" "$audit_out"
+# "Rulesets in force" and "Deployments" are the seeded script's own section
+# headings - they print whenever the script runs at all, so they prove nothing.
+# What the success criteria actually demand is the Lab 01 pull request and a
+# merge that bypassed a rule.
+check_contains "the audit trail contains a bypass" "bypass" "$audit_out"
 
 # 3. The ADR and the runbooks exist
 for p in docs/adr/ADR-0002-release-governance.md docs/runbooks/offboarding.md docs/runbooks/governance-summary.md; do
@@ -6040,7 +6099,10 @@ else
 fi
 
 # 5. The teammate is back in the organization (removed then re-invited)
-member_state="$(api "orgs/${ORG}/members/${TEACHME}" --jq '.state' 2>/dev/null || echo none)"
+# GET /orgs/{org}/members/{username} answers 204 with NO body for a confirmed
+# member, and gh api prints nothing and exits 0 on a 204 - so reading .state
+# from it silently yields nothing. Use the member list instead.
+member_login="$(api "orgs/${ORG}/members?per_page=100" --jq ".[] | select(.login==\"${TEACHME}\") | .login" 2>/dev/null | head -1)"
 check "teammate ${TEACHME} is an active org member again" "active" "$member_state"
 
 finish "Lab 12"
