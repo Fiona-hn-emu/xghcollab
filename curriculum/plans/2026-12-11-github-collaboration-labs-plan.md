@@ -1745,6 +1745,7 @@ contact_links:
 - [ ] Tests added or updated for the changed behaviour
 - [ ] Documentation updated under `docs/` (with a `produced-by` footer)
 - [ ] Conventional Commit messages
+- [ ] PR title starts with `[Lab NN]` - the `pr-title` workflow fails the PR otherwise
 ```
 
 - [ ] **Step 5: Write `.github/workflows/ci.yml`**
@@ -1770,9 +1771,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # No `with: version:` here. The action reads the version from the
+      # packageManager field in package.json, and it throws "Multiple versions
+      # of pnpm specified" when the two disagree - which would fail every
+      # push and every pull request before a single step ran.
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -1793,7 +1796,11 @@ name: PR title
 
 on:
   pull_request:
-    types: [opened, edited, reopened]
+    # `synchronize` is load-bearing. Without it this job never runs
+    # again after a push, so the `pr-title` status check is never reported for
+    # the new head SHA - and Lab 05 requires that check, so every pull request
+    # would sit at "Expected - Waiting for status to be reported" forever.
+    types: [opened, edited, reopened, synchronize]
 
 permissions:
   pull-requests: read
