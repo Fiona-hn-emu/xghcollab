@@ -24,7 +24,7 @@
 
 These apply to every task. Each task's steps implicitly include them.
 
-1. **No hardcoded org/repo/team names.** Every script and lab reads them from `curriculum/scripts/env.sh`. The organization login and the teammate handle are *derived* from your GitHub account at run time — GitHub organization logins and usernames share one global namespace, so a fixed name would be unusable by a second learner. The only fixed names that may appear in a lab are the repository (`xghcollab`) and the three team slugs (`team-core`, `team-platform`, `team-web`), which are scoped to the organization and therefore collision-free.
+1. **No hardcoded org/repo/team names.** Every script and lab reads them from `curriculum/scripts/env.sh`. The organization login and the teammate handle are *derived* from your GitHub account at run time — GitHub organization logins and usernames share one global namespace, so a fixed name would be unusable by a second learner. Deriving them makes a collision unlikely; it does not make it impossible, so `env.sh` refuses to start if the organization exists and you are not an admin of it. The only fixed names that may appear in a lab are the repository (`xghcollab`) and the three team slugs (`team-core`, `team-platform`, `team-web`), which are scoped to the organization and therefore collision-free.
 2. **Windows-first bash.** Scripts run under Git Bash. No GNU-only `sed -i`; use `sed -i.bak` and delete the backup, or write to a temp file. Always use forward slashes. Quote every path containing `[` or `]`.
 3. **Training banner.** Every file under `curriculum/` begins with the exact line:
    `> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.`
@@ -154,8 +154,8 @@ This is the tool that produces `curriculum/enterprise-mapping.md`, and the tool 
 **Interfaces:**
 - Consumes: `gh` authenticated with `repo`, `read:org`, `project`
 - Produces:
-  - `env.sh` — exports `XGH_TIER` (which environment is targeted: `build`, `learner` or `rehearsal`), `GITHUB_USER` (your account, auto-detected from the active `gh` session), `ORG_LOGIN` (the organization the current tier targets, derived from it), `TEACHME` (the teammate handle, derived from it), `REHEARSAL_ORG`, `REPO_SLUG`, `ORG`, `REPO`, `OWNER`, `TEAM_CORE`, `TEAM_PLATFORM`, `TEAM_WEB`, `LAB_PREFIX`, `PROBE_JSON` (path to write results), `REPO_API`, `REPO_SHARED`, `REPO_WEB_APP` (the three sibling repositories, derived from `ORG`)
-  - `probe-capabilities.sh` — exits 0 if the probe ran; writes a JSON document to `$PROBE_JSON`; prints a human-readable table
+  - `env.sh` — exports `XGH_TIER` (which environment is targeted: `build`, `learner` or `rehearsal`), `GITHUB_USER` (your account, auto-detected from the active `gh` session), `ORG_LOGIN` (the organization the current tier targets, derived from it), `TEACHME` (the teammate handle, derived from it), `REHEARSAL_ORG`, `REPO_SLUG`, `ORG`, `REPO`, `OWNER`, `TEAM_CORE`, `TEAM_PLATFORM`, `TEAM_WEB`, `LAB_PREFIX`, `PROBE_JSON_DIR` (where the capability probe writes its results), `REPO_API`, `REPO_SHARED`, `REPO_WEB_APP` (the three sibling repositories, derived from `ORG`)
+  - `probe-capabilities.sh` — exits 0 if the probe ran; creates a JSON document under `$PROBE_JSON_DIR` with `mktemp`; prints a human-readable table
 
 - [ ] **Step 1: Create `curriculum/scripts/env.sh`**
 
@@ -233,6 +233,32 @@ case "$XGH_TIER" in
     ;;
 esac
 
+# Fail closed if the organization already exists and you do not administer
+# it.
+#
+# The name is derived, and GitHub organization logins and usernames share
+# one global namespace: someone else can already hold "<your-handle>-emu".
+# A kit that quietly administers a stranger's organization - creating
+# teams in it, inviting a teammate into it, transferring a repository into
+# it - is worse than one that refuses to start. Two API calls, and only
+# when the organization actually exists.
+if gh api "orgs/${ORG_LOGIN}" --jq .login >/dev/null 2>&1; then
+  _role="$(gh api "orgs/${ORG_LOGIN}/memberships/${GITHUB_USER}" --jq .role 2>/dev/null)" || _role=""
+  if [ "$_role" != "admin" ]; then
+    case "$_role" in
+      member) _where="a member, not an admin" ;;
+      "")     _where="not a member" ;;
+      *)      _where="a ${_role}" ;;
+    esac
+    printf 'env.sh: the organization %s already exists, and you are %s there.\n' \
+      "$ORG_LOGIN" "$_where" >&2
+    printf '  It is not yours to administer. Either pick a different handle,\n' >&2
+    printf '  or set ORG_LOGIN to an organization you own.\n' >&2
+    printf '  (If you know you own it, check that gh has the read:org scope.)\n' >&2
+    return 1 2>/dev/null || exit 1
+  fi
+fi
+
 # The rest of the repository coordinates. ORG and REPO are derived from
 # REPO_SLUG, so overriding REPO_SLUG alone still retargets the kit — and every
 # name below is derived from ORG, so the sibling repositories always follow the
@@ -245,12 +271,17 @@ esac
 : "${TEAM_WEB:=team-web}"
 : "${LAB_PREFIX:=lab:}"
 
-# Where the capability probe writes its results. Unique per run, so two
-# concurrent probes cannot interleave, and under a writable temp directory.
-: "${PROBE_JSON:=${TMPDIR:-${TMP:-/tmp}}/xghcollab-capabilities-$$-${XGH_TIER}.json}"
+# Where the capability probe writes its results. The probe creates the file
+# itself, with mktemp, so the name is unique per run and no pre-existing
+# path can be followed.
+: "${PROBE_JSON_DIR:=${TMPDIR:-${TMP:-/tmp}}}"
+# The probe creates the file with mktemp and writes there. Nothing is
+# pre-computed here: a path derived from $$ is predictable, and on a
+# shared machine a local attacker can pre-plant a symlink at it.
 
 export XGH_TIER ORG_LOGIN TEACHME REHEARSAL_ORG
-export REPO_SLUG ORG REPO OWNER TEAM_CORE TEAM_PLATFORM TEAM_WEB LAB_PREFIX PROBE_JSON
+export REPO_SLUG ORG REPO OWNER TEAM_CORE TEAM_PLATFORM TEAM_WEB LAB_PREFIX
+export PROBE_JSON_DIR
 
 # Where the three org repositories live, for the InnerSource lab.
 : "${REPO_API:=${ORG}/platform-api}"
@@ -322,8 +353,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # GITHUB_USER unset and die later with "PROBE_JSON: unbound variable".
 source "${SCRIPT_DIR}/env.sh" || exit 1
 
-# env.sh owns the path; the probe only truncates and writes it.
-: > "$PROBE_JSON"
+# Create the output file exclusively, with mktemp. mktemp never reuses a
+# path and creates the file itself, so a symlink pre-planted at a
+# predictable name in a shared temporary directory cannot redirect the
+# write. The tier is in the name, so two probes at different tiers are
+# still told apart at a glance.
+if ! PROBE_JSON="$(mktemp "${PROBE_JSON_DIR:-${TMPDIR:-${TMP:-/tmp}}}/xghcollab-capabilities-${XGH_TIER}-XXXXXX.json" 2>/dev/null)"; then
+  printf 'probe-capabilities.sh: could not create a temporary file under %s\n' \
+    "${PROBE_JSON_DIR:-${TMPDIR:-${TMP:-/tmp}}}" >&2
+  exit 1
+fi
 
 ROWS=()
 REPO_REACHABLE=""
@@ -520,9 +559,10 @@ XGH_TIER=build bash curriculum/scripts/probe-capabilities.sh
 ```
 Expected: the script runs to completion and prints a table. The `build` tier points the
 probe at **this** repository, wherever you cloned it, so the repository-level rows
-report the real state of your checkout. The organization-level rows target an
-organization that does not exist yet (`$ORG_LOGIN` — your emulated org is not created
-until Lab 00) and will report `BLOCKED`; that is expected before Lab 00 runs. The
+report the real state of your checkout. The organization-level rows query
+`$ORG` — the owner of the repository, which in this tier is your personal account,
+not an organization — and report `BLOCKED`, because a personal account has no teams,
+no org-wide rulesets and no org audit log. That is correct before Lab 00 runs. The
 `projects` row will report `BLOCKED` with the message about the missing `read:project`
 scope, because the token does not yet carry it.
 
@@ -588,7 +628,15 @@ from the answer:
 usernames share a single global namespace. If this curriculum hard-coded
 `xghcollab-emu`, exactly one person on earth could ever use it — everyone else
 would fail at Lab 00 with a name-taken error. Deriving the names from your
-account makes a collision impossible, and means a fork works with no edit at all.
+account makes a collision very unlikely, and means a fork works with no edit at
+all.
+
+It does not make one impossible. Someone else can already hold
+`<your-handle>-emu`, and an organization login you did not create is not yours
+to administer. So the kit checks before it acts: if the organization exists and
+you are not an admin of it, `env.sh` refuses to start and tells you to pick a
+different handle. `setup.md` §2.1 makes the same check before you open the
+browser.
 
 **Why the bases are truncated.** GitHub organization logins and usernames are at
 most 39 characters, so each base is cut to leave room for its suffix — 32 for
@@ -709,6 +757,7 @@ git commit -m "docs: state the portability contract for forks and other machines
 - Create: `vitest.config.ts`
 - Create: `.npmrc`
 - Create: `commitlint.config.js`
+- Create: `pnpm-workspace.yaml` (pnpm's own settings file — the one audit exception this curriculum needs)
 - Create: `.gitignore` entries (already in Task 0.1)
 
 **Interfaces:**
@@ -726,6 +775,9 @@ git commit -m "docs: state the portability contract for forks and other machines
   "packageManager": "pnpm@10.18.3",
   "engines": {
     "node": ">=24"
+  },
+  "dependencies": {
+    "minimist": "1.2.5"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -748,9 +800,16 @@ git commit -m "docs: state the portability contract for forks and other machines
 ```bash
 # Run from the repository root — the directory that holds package.json.
 # From anywhere inside the clone, find it with: git rev-parse --show-toplevel
-pnpm add -D typescript@^5 vitest@^3 @vitest/coverage-v8@^3 eslint@^9 @eslint/js@^9 typescript-eslint@^8 \
+pnpm add -D typescript@^5 vitest@^4 @vitest/coverage-v8@^4 eslint@^9 @eslint/js@^9 typescript-eslint@^8 \
   prettier@^3 eslint-config-prettier@^10 @types/node@^24 \
   @commitlint/cli@^19 @commitlint/config-conventional@^19
+
+# minimist is installed deliberately, at a version with a published advisory,
+# so that Lab 11 has a Dependabot pull request to open. It is a runtime
+# dependency, not a devDependency: Dependabot opens version-update pull
+# requests for both, but the package has to be in the manifest for it to be
+# a direct one.
+pnpm add minimist@1.2.5
 ```
 
 > **Write `package.json` before installing anything.** `pnpm add` adds to the
@@ -766,8 +825,17 @@ pnpm add -D typescript@^5 vitest@^3 @vitest/coverage-v8@^3 eslint@^9 @eslint/js@
 > with a published advisory (GHSA-xvch-5gv4-984h, prototype pollution). It is
 > not used by the substrate — it exists so that Lab 11 has a Dependabot pull
 > request to open, which the spec requires of the seed. Its severity is
-> *moderate*, so Lab 06's `pnpm audit --audit-level=high` gate does not trip on
-> it; confirm that with `pnpm audit` before Lab 06 runs.
+> **critical** (CVE-2021-44906), so Lab 06's `pnpm audit --audit-level=high`
+> gate *does* trip on it — which is the point. Lab 06's step ignores that one
+> CVE by id and nothing else, so every *other* advisory still fails the gate.
+> Confirm the shape with `pnpm audit` before Lab 06 runs.
+>
+> **Vitest is on the v4 line, not v3.** v3 depends on `tinypool`, which carries
+> two **critical** advisories (GHSA-5gmw-xhrv-c9v3, GHSA-85c8-ppgw-ccpr) — one
+> of them a prototype-pollution gadget to RCE. v4 dropped `tinypool` entirely,
+> so `pnpm audit --audit-level=high` is clean except for the one advisory this
+> seed plants on purpose. A curriculum whose own CI gate is red teaches the
+> wrong lesson before it teaches anything.
 
 - [ ] **Step 3: Write `tsconfig.json`**
 
@@ -845,7 +913,9 @@ import tseslint from 'typescript-eslint';
 import prettier from 'eslint-config-prettier';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'coverage/**', 'node_modules/**', 'curriculum/**'] },
+  {
+    ignores: ['dist/**', 'coverage/**', 'node_modules/**', 'curriculum/**', '.superpowers/**'],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {
@@ -933,6 +1003,24 @@ export default {
 };
 ```
 
+`pnpm-workspace.yaml`:
+```yaml
+auditConfig:
+  ignoreCves:
+    - CVE-2021-44906
+```
+
+> A single-package repository does not need a **workspace** — there is no
+> `packages:` key here, and nothing else is a project. What the file is for is
+> pnpm's own settings, and specifically the one advisory this curriculum
+> plants on purpose: `minimist@1.2.5` carries CVE-2021-44906, and Lab 06's
+> `pnpm audit --audit-level=high` gate must stay green while Lab 11 has a
+> Dependabot pull request to open. The exception lives here, in a committed
+> file, where a reviewer sees it in the diff — not in a flag buried in a CI
+> command. `pnpm` reads it automatically: plain `pnpm audit --audit-level=high`
+> exits 0 and reports "1 critical (1 ignored)", and removing this file makes
+> it exit 1.
+
 - [ ] **Step 8: Verify the toolchain runs**
 
 Run:
@@ -941,14 +1029,16 @@ pnpm install
 pnpm typecheck
 pnpm lint
 pnpm format:check
+pnpm audit --audit-level=high
 ```
-Expected: `typecheck` reports no errors (there is no source yet), `lint` passes, `format:check` may report the files just written as unformatted — run `pnpm format` once, then `pnpm format:check` must pass.
+Expected: `typecheck` reports no errors (there is no source yet), `lint` passes, `format:check` may report the files just written as unformatted — run `pnpm format` once, then `pnpm format:check` must pass, and `audit` exits 0 with the one advisory reported as ignored.
 
 - [ ] **Step 9: Commit**
 
 ```bash
 git add package.json pnpm-lock.yaml tsconfig.json tsconfig.build.json \
-  eslint.config.js .prettierrc.json .prettierignore vitest.config.ts .npmrc commitlint.config.js
+  eslint.config.js .prettierrc.json .prettierignore vitest.config.ts .npmrc \
+  commitlint.config.js pnpm-workspace.yaml
 git commit -m "chore: scaffold TypeScript toolchain for orders-api"
 ```
 
@@ -2375,6 +2465,22 @@ administrators. Normal users will receive a `404` response." On github.com,
 creating an organization is a browser flow.
 
 Go to <https://github.com/organizations/new> and create it:
+
+**First check the login is free.** GitHub organization logins and usernames
+share one global namespace, so `<your-handle>-emu` can already belong to
+someone else — and an organization you did not create is not yours to
+administer:
+
+```bash
+if gh api "orgs/${ORG_LOGIN}" --jq .login >/dev/null 2>&1; then
+  printf 'The organization login %s is already taken.\n' "$ORG_LOGIN" >&2
+  printf 'Pick a different one: export ORG_LOGIN=<something-else>\n' >&2
+  exit 1
+fi
+printf '%s is free.\n' "$ORG_LOGIN"
+```
+
+Nothing is printed if the name is taken — the check fails and stops.
 
 - **Organization name:** anything — it is cosmetic.
 - **Contact email:** an address you control.
@@ -4992,9 +5098,14 @@ Tasks:
      `name: verify` and let the matrix vary underneath it.
    - **coverage** with the thresholds from `vitest.config.ts`
    - `pnpm audit --audit-level=high`, tolerating the one advisory the seed
-     plants on purpose (GHSA-xvch-5gv4-984h, `minimist@1.2.5`) — it is
-     deliberately old so Lab 11 has a Dependabot pull request to open. Exclude
-     that advisory by id; every other advisory must still fail the gate.
+     plants on purpose (GHSA-xvch-5gv4-984h / CVE-2021-44906,
+     `minimist@1.2.5`) — it is deliberately old so Lab 11 has a Dependabot
+     pull request to open. Its severity is **critical**, so the gate really
+     does trip on it. The exception lives in `pnpm-workspace.yaml`, in the
+     `auditConfig.ignoreCves` list — a committed file, where a reviewer sees
+     it in the diff, rather than a flag buried in this workflow. Every other
+     advisory still fails the gate: add a second CVE to that list and the
+     gate goes red again.
    - a secret scan step (`gitleaks` or `trufflesecurity/trufflehog`)
    - a **job summary** step using `GITHUB_STEP_SUMMARY`
    - a **commitlint** step — Lab 01 tells the learner the message "will be
@@ -6181,106 +6292,17 @@ git commit -m "docs: add Lab 12 - governance and the audit trail"
 
 ---
 
-## Phase 5 — Learner environment setup (gated)
+## Phase 5 — Rehearsal (proves the kit works)
 
-### Task 5.1: Provision the learner environment
-
-**This task performs outward-facing actions and must be confirmed with the user
-immediately before it starts.**
-
-**Files:**
-- Modify: `.github/ISSUE_TEMPLATE/config.yml` (the placeholder substitution from `curriculum/setup.md` §6)
-- Modify: `curriculum/enterprise-mapping.md` (the probe table from Step 6)
-
-**Interfaces:**
-- Consumes: `curriculum/setup.md`
-- Produces: the organization, teams, three repositories, the teammate account (created by the user, not by the agent), and the transferred lab repository
-
-- [ ] **Step 1: Confirm with the user**
-
-State plainly what will happen:
-
-- A GitHub organization named `$ORG_LOGIN` (your own handle plus `-emu`) will
-  be created under your account. **That login is global and permanent** — once
-  claimed it belongs to you, and no one else can ever use it.
-- A second GitHub account will be created by **you** (not by the agent) for the
-  teammate simulator.
-- Three sibling repositories will be created, and they will be **public**.
-- The teammate will be granted `push` on the lab repository through
-  `team-core`.
-- The lab repository will be **transferred** into the organization, changing its
-  URL to `github.com/$ORG_LOGIN/xghcollab`. The old URL redirects permanently,
-  and the transfer can be reversed — but the change is outward-facing and
-  visible to anyone watching the account.
-
-Ask for explicit confirmation before running any of it.
-
-- [ ] **Step 2: The user creates the teammate account**
-
-Guide them through `curriculum/setup.md` §1. They create the account themselves —
-an agent creating an account under someone's email address is not something to
-do on their behalf.
-
-- [ ] **Step 3: Create the organization, teams, repositories and membership**
-
-Follow `curriculum/setup.md` §2. Verify each step with `gh api` before moving on.
-
-- [ ] **Step 4: Transfer the repository**
-
-Follow `curriculum/setup.md` §3 — it creates the sibling repositories and transfers
-this repository, and it ends with `git remote set-url`.
-
-- [ ] **Step 5: Enable Discussions and Dependabot**
-
-Follow `curriculum/setup.md` §4 and §5 — the team grants and the repository
-features.
-
-- [ ] **Step 6: Run the capability probe and record the results**
-
-```bash
-bash curriculum/scripts/probe-capabilities.sh
-```
-
-(The probe is `curriculum/setup.md` §7.)
-
-Paste the table into the `## Your environment's actual results` section of
-`curriculum/enterprise-mapping.md`, and note every row that disagrees with the §8 matrix.
-
-- [ ] **Step 7: Run Lab 00's verification**
-
-```bash
-bash curriculum/labs/00-setup/verify.sh
-```
-Expected: all assertions pass.
-
----
-
-### Task 5.2: The learner's run
-
-**This is the learner's work, not the agent's.** The agent's job is to be
-available and to fix the kit when a lab's instructions turn out to be wrong.
-
-The learner works through Labs 01–12 in order, in the learner environment, and
-each lab ends in a merged pull request. When they are done, `main`'s history
-tells the story of the twelve labs.
-
-**Phase 7 cannot run before this does.** The final audit checks the state the
-learner's run produces, so if the learner has not finished, defer Phase 7 —
-do not run it against a rehearsal environment and call it the learner's.
-
----
-
-## Phase 6 — Rehearsal (proves the kit works)
-
-### Task 6.1: Rehearse Labs 01–12 in a throwaway organization
+### Task 5.1: Rehearse Labs 01–12 in a throwaway organization
 
 **Why a throwaway org.** The learner's repository history must tell the story of
 the 12 labs in order, one merged PR each. Rehearsing inside the learner's
 repository would double every PR. So the rehearsal runs against a separate
 organization, in a **separate working tree**, driven by `env.sh`'s tier switch.
 
-**This task creates and deletes outward-facing objects, so it needs the same
-consent gate as Phase 5.** Step 1 and Step 6 both ask.
+**This task creates outward-facing objects, so it needs the same consent gate
+as Phase 6.** Step 1 asks, and the deletion in Phase 7 asks again.
 
 **Files:** none in the learner's repository; the rehearsal organization is
 created, and deleted in Phase 7.
@@ -6297,10 +6319,38 @@ account; four repositories inside it will be created and made public; three
 teams will be created; and the organization will be deleted in Phase 7, which
 destroys its history permanently. Ask for explicit confirmation.
 
-- [ ] **Step 2: Create the rehearsal organization**
+- [ ] **Step 2: The user creates the teammate account**
+
+The rehearsal and the learner environment both need a second account, and it
+is the same one: a teammate simulator who approves pull requests, reviews
+them, and is offboarded in Lab 12.
+
+Guide the user through `curriculum/setup.md` §1. **They** create it — an agent
+registering an account under someone's email address is not something to do on
+their behalf. Once it exists, confirm it:
+
+```bash
+gh api "users/${TEACHME}" --jq .login
+```
+
+Expected: the teammate handle — `${GITHUB_USER}-mate`.
+
+- [ ] **Step 3: Create the rehearsal organization**
 
 **GitHub does not expose organization creation on github.com** — there is no
-`POST /orgs`, as `curriculum/setup.md` §2.1 explains. It is a browser flow:
+`POST /orgs`, as `curriculum/setup.md` §2.1 explains. It is a browser flow.
+
+Check the login is free first — the namespace is global, so
+`<your-handle>-rehearsal` can already belong to someone else:
+
+```bash
+if gh api "orgs/${REHEARSAL_ORG}" --jq .login >/dev/null 2>&1; then
+  printf 'The rehearsal login %s is already taken.\n' "$REHEARSAL_ORG" >&2
+  printf 'Pick a different one: export REHEARSAL_ORG=<something-else>\n' >&2
+  exit 1
+fi
+printf '%s is free.\n' "$REHEARSAL_ORG"
+```
 
 Go to <https://github.com/organizations/new> and create it, with the login
 exactly `$REHEARSAL_ORG`. Then verify:
@@ -6312,7 +6362,7 @@ gh api "orgs/${REHEARSAL_ORG}" --jq .login
 
 Expected: your rehearsal organization login.
 
-- [ ] **Step 3: Mirror the repositories, the teams and the membership**
+- [ ] **Step 4: Mirror the repositories, the teams and the membership**
 
 ```bash
 gh repo create "${REHEARSAL_ORG}/xghcollab"   --public --add-readme
@@ -6350,16 +6400,16 @@ Expected: four repository names, three team slugs, and your organization login.
 The teammate must accept the organization invitation before their membership
 becomes `active` — the same rule as `curriculum/setup.md` §2.3.
 
-- [ ] **Step 4: Push the kit into the rehearsal repository**
+- [ ] **Step 5: Push the kit into the rehearsal repository**
 
-From the **learner's** clone:
+From this repository's clone:
 
 ```bash
 git remote add rehearsal "https://github.com/${REHEARSAL_ORG}/xghcollab.git"
 git push rehearsal main
 ```
 
-- [ ] **Step 5: Rehearse each lab in a separate clone**
+- [ ] **Step 6: Rehearse each lab in a separate clone**
 
 The rehearsal runs in its own working tree, so the learner's checkout is never
 touched and no lab artefact can end up in the learner's history:
@@ -6394,7 +6444,7 @@ git pull origin main
 
 Record every defect in a list. The goal is zero failures.
 
-- [ ] **Step 6: Verify the whole chain**
+- [ ] **Step 7: Verify the whole chain**
 
 In the rehearsal clone:
 
@@ -6404,7 +6454,7 @@ XGH_TIER=rehearsal bash curriculum/labs/verify-all.sh
 
 Expected: every lab reports PASS.
 
-- [ ] **Step 7: Record the rehearsal's results**
+- [ ] **Step 8: Record the rehearsal's results**
 
 Before the organization is deleted, record what the rehearsal produced — it is
 the only evidence the rehearsal ever happened:
@@ -6419,11 +6469,106 @@ is deleted in Phase 7.
 
 ---
 
+## Phase 6 — Learner environment setup (gated)
+
+### Task 6.1: Provision the learner environment
+
+**This task performs outward-facing actions and must be confirmed with the user
+immediately before it starts.**
+
+**Files:**
+- Modify: `.github/ISSUE_TEMPLATE/config.yml` (the placeholder substitution from `curriculum/setup.md` §6)
+- Modify: `curriculum/enterprise-mapping.md` (the probe table from Step 6)
+
+**Interfaces:**
+- Consumes: `curriculum/setup.md`
+- Produces: the organization, teams, three repositories, the teammate account (created by the user, not by the agent), and the transferred lab repository
+
+- [ ] **Step 1: Confirm with the user**
+
+State plainly what will happen:
+
+- A GitHub organization named `$ORG_LOGIN` (your own handle plus `-emu`) will
+  be created under your account. **That login is global and permanent** — once
+  claimed it belongs to you, and no one else can ever use it.
+- A second GitHub account will be created by **you** (not by the agent) for the
+  teammate simulator.
+- Three sibling repositories will be created, and they will be **public**.
+- The teammate will be granted `push` on the lab repository through
+  `team-core`.
+- The lab repository will be **transferred** into the organization, changing its
+  URL to `github.com/$ORG_LOGIN/xghcollab`. The old URL redirects permanently,
+  and the transfer can be reversed — but the change is outward-facing and
+  visible to anyone watching the account.
+
+Ask for explicit confirmation before running any of it.
+
+- [ ] **Step 2: Confirm the teammate account exists**
+
+It was created for the rehearsal in Task 5.1, and the same account is used
+here. Confirm it before anything else:
+
+```bash
+gh api "users/${TEACHME}" --jq .login
+```
+
+Expected: the teammate handle. If it does not exist, go back to Task 5.1 —
+the rehearsal cannot run without it, and neither can this phase.
+
+- [ ] **Step 3: Create the organization, teams, repositories and membership**
+
+Follow `curriculum/setup.md` §2. Verify each step with `gh api` before moving on.
+
+- [ ] **Step 4: Transfer the repository**
+
+Follow `curriculum/setup.md` §3 — it creates the sibling repositories and transfers
+this repository, and it ends with `git remote set-url`.
+
+- [ ] **Step 5: Enable Discussions and Dependabot**
+
+Follow `curriculum/setup.md` §4 and §5 — the team grants and the repository
+features.
+
+- [ ] **Step 6: Run the capability probe and record the results**
+
+```bash
+bash curriculum/scripts/probe-capabilities.sh
+```
+
+(The probe is `curriculum/setup.md` §7.)
+
+Paste the table into the `## Your environment's actual results` section of
+`curriculum/enterprise-mapping.md`, and note every row that disagrees with the §8 matrix.
+
+- [ ] **Step 7: Run Lab 00's verification**
+
+```bash
+bash curriculum/labs/00-setup/verify.sh
+```
+Expected: all assertions pass.
+
+---
+
+### Task 6.2: The learner's run
+
+**This is the learner's work, not the agent's.** The agent's job is to be
+available and to fix the kit when a lab's instructions turn out to be wrong.
+
+The learner works through Labs 01–12 in order, in the learner environment, and
+each lab ends in a merged pull request. When they are done, `main`'s history
+tells the story of the twelve labs.
+
+**Phase 7 cannot run before this does.** The final audit checks the state the
+learner's run produces, so if the learner has not finished, defer Phase 7 —
+do not run it against a rehearsal environment and call it the learner's.
+
+---
+
 ## Phase 7 — Delivery and audit
 
 ### Task 7.1: Final audit against the spec's acceptance criteria
 
-**This task audits the learner's run, so Task 5.2 must have happened first.**
+**This task audits the learner's run, so Task 6.2 must have happened first.**
 Do not run it against a rehearsal environment and call that the learner's.
 
 **Files:**
@@ -6476,7 +6621,7 @@ Paste the table into the `## Your environment's actual results` section of
 
 - [ ] **Step 5: Delete the rehearsal organization**
 
-Only if Task 6.1 created one. **This is permanent** — it destroys the
+Only if Task 5.1 created one. **This is permanent** — it destroys the
 organization and all four repositories, and their history with them. Confirm
 with the user first, and only after the audit above has passed.
 
@@ -6500,10 +6645,18 @@ files and anything else in the working tree.
 ## Execution Notes
 
 **Order of execution.** Phases 0–4 are construction and can run in one pass.
-Phase 5 needs the user: the environment is provisioned with their consent, and
-then *they* work the labs (Task 5.2). Phase 6 rehearses the kit in a
-throwaway organization, and follows Phase 5 because it needs the teammate
-account. Phase 7 audits the learner's run, so it follows Task 5.2.
+Phase 5 rehearses the kit in a throwaway organization. It needs the user's
+consent and the teammate account, and nothing else. Phase 6 needs the user
+again: the learner environment is provisioned with their consent, and then
+*they* work the labs (Task 6.2). Phase 7 audits the learner's run, so it
+follows Task 6.2.
+
+**Why the rehearsal comes first.** A rehearsal exists to find broken labs
+before the learner meets them. Run after the learner's run, its defect list
+arrives too late: the learner has already worked through Labs 01–06 in their
+own organization, and a fix now leaves their history disagreeing with the
+instructions they were given. Rehearsing first means the learner receives a
+kit that has already survived all twelve labs.
 
 **What the agent should not do.** Do not create the teammate account — the
 user creates it, and an agent registering an account under someone's email
@@ -6519,7 +6672,7 @@ decide which of two things happened, and act accordingly:
   meaningful. Do not weaken it into something that always passes.
 - **The learner did not do the task.** Leave the assertion alone.
 
-This overrides "any FAIL is a kit defect" from Task 6.1: a rehearsal failure
+This overrides "any FAIL is a kit defect" from Task 5.1: a rehearsal failure
 can be a kit defect *or* a stale environment, and the distinction matters.
 
 **Where the plan can legitimately diverge.** The GitHub API returns slightly
