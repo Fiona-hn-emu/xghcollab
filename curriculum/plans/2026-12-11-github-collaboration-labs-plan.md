@@ -891,7 +891,7 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'lcov'],
+      reporter: ['text', 'lcov', 'json-summary'],
       include: ['src/**/*.ts'],
       exclude: ['src/**/*.test.ts', 'src/index.ts'],
       thresholds: {
@@ -968,6 +968,14 @@ curriculum/specs
 curriculum/plans
 .superpowers
 ```
+
+> **On Windows the `text` reporter prints an empty per-file table.** The
+> summary is right and the thresholds are enforced either way, but the rows
+> are missing: the coverage glob is matched against the paths the Windows
+> resolver produces, and those use backslashes. The per-file figures are in
+> `coverage/coverage-summary.json` (the `json-summary` reporter) and in
+> `coverage/lcov.info` — read those when you need to know *which* file is
+> short. Do not "fix" this by removing the thresholds.
 
 > `curriculum/plans` is here because the plan is a tracked document: without
 > it, `pnpm format:check` checks the plan itself, the baseline CI is red on
