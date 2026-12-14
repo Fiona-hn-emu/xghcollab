@@ -264,47 +264,252 @@ export REPO_API REPO_SHARED REPO_WEB_APP
 ```bash
 #!/usr/bin/env bash
 # 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+#
 # Probes which GitHub collaboration capabilities are actually available to this
-# repository right now. Writes JSON to $PROBE_JSON and prints a table.
+# repository and organization right now. Writes a JSON document to $PROBE_JSON
+# (env.sh owns that path; this script only truncates and writes it) and prints
+# a human-readable table.
+#
+# ------------------------------------------------------------------
+# HOW A ROW IS JUDGED
+# ------------------------------------------------------------------
+# Every row captures BOTH the command's exit status and its output, and is
+# judged on the capability's VALUE, not merely on "the command did not
+# crash". Four kinds of row:
+#
+#   presence    the command must succeed (exit 0).
+#   value       the command must succeed AND print one of the expected values
+#               (case-insensitive). Used where the platform reports the
+#               capability's state as a value - `true`, `enabled`, ...
+#   capability  the endpoint must answer at all. A 404 means "the feature
+#               exists but is not configured here"; a 401/403 means the plan
+#               or the token forbids it, and only that is BLOCKED.
+#   enterprise  a plan-gated capability: if it answers, AVAILABLE; if the
+#               platform refuses it with 403 or 404, ENTERPRISE-ONLY.
+#
+# Verdicts: AVAILABLE / BLOCKED / ENTERPRISE-ONLY
+#
+# ------------------------------------------------------------------
+# ROW -> SPEC SECTION 8 FIDELITY MATRIX
+# ------------------------------------------------------------------
+# curriculum/enterprise-mapping.md is written from this output, so each row
+# names the section 8 matrix row of the design spec it answers:
+#
+#   rulesets                 -> Rulesets (repo-level)
+#   branch-protection        -> Branch protection
+#   environments             -> Actions, environments, required reviewers, deployments
+#   actions                  -> Actions, environments, required reviewers, deployments
+#   secret-push-prot         -> Dependabot alerts, CodeQL, secret scanning + push protection
+#   codeql                   -> Dependabot alerts, CodeQL, secret scanning + push protection
+#   discussions              -> Discussions
+#   code-owner-review        -> Required code-owner review          (Lab 00 verifies empirically)
+#   branch-push-restrictions -> Branch push restrictions             (Lab 00 verifies empirically)
+#   ruleset-bypass-lists     -> Rulesets - bypass lists              (Lab 00 verifies empirically)
+#   projects                 -> Projects v2, custom fields, iterations, views
+#   teams                    -> Issues, issue types, sub-issues, dependencies
+#   org-rulesets             -> Rulesets - org-wide, targeting many repos
+#   org-audit                -> Org audit log / audit-log streaming
+#
+# The three rows marked "Lab 00 verifies empirically" are the capabilities the
+# design spec singles out for the learner's own Lab 00 check. They are probed
+# here so the table pasted into curriculum/enterprise-mapping.md reports the
+# real answer instead of a recollection.
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./env.sh
-source "${SCRIPT_DIR}/env.sh"
+# A failed source must abort the probe with env.sh's own message, not leave
+# GITHUB_USER unset and die later with "PROBE_JSON: unbound variable".
+source "${SCRIPT_DIR}/env.sh" || exit 1
 
-probe() { # probe <key> <label> <expected: yes|no|any> <command...>
-  local key="$1" label="$2" expected="$3"; shift 3
-  local actual="no" detail=""
-  if detail="$("$@" 2>&1)"; then actual="yes"; fi
-  local verdict="INFO"
-  case "$expected" in
-    yes) [[ "$actual" == "yes" ]] && verdict="AVAILABLE" || verdict="BLOCKED" ;;
-    no)  [[ "$actual" == "no"  ]] && verdict="BLOCKED"  || verdict="AVAILABLE" ;;
-    *)   verdict="AVAILABLE" ;;
-  esac
-  printf '%-34s %-10s %s\n' "$label" "$verdict" "${detail:0:70}"
-  printf '%s\t%s\t%s\t%s\n' "$key" "$label" "$actual" "$verdict" >> "$PROBE_JSON"
+# env.sh owns the path; the probe only truncates and writes it.
+: > "$PROBE_JSON"
+
+ROWS=()
+REPO_REACHABLE=""
+ORG_REACHABLE=""
+
+# --- helpers ---------------------------------------------------------------
+
+collapse() { # collapse <text> -> one line, runs of whitespace squeezed
+  printf '%s' "$1" | tr '\n\r\t' ' ' | tr -s ' ' | sed -e 's/^ *//' -e 's/ *$//'
 }
 
-: > "$PROBE_JSON"
-printf '%-34s %-10s %s\n' "CAPABILITY" "STATUS" "DETAIL"
-printf '%s\n' "----------------------------------------------------------------------"
+shorten() { # shorten <text> -> at most 200 characters
+  printf '%s' "$1" | cut -c1-200
+}
 
-probe rulesets-list      "rulesets (repo level)"        yes gh api "repos/${REPO_SLUG}/rulesets"
-probe branch-protection "branch protection"             yes gh api "repos/${REPO_SLUG}/branches/main/protection"
-probe envs              "environments"                  yes gh api "repos/${REPO_SLUG}/environments"
-probe actions           "actions enabled"               yes gh api "repos/${REPO_SLUG}/actions/permissions"
-probe secret-push-prot  "secret push protection"        yes gh api "repos/${REPO_SLUG}" --jq .security_and_analysis.secret_scanning_push_protection.status
-probe codeql            "codeql enabled"                yes gh api "repos/${REPO_SLUG}/code-scanning/codeql/databases"
-probe discussions       "discussions enabled"           yes gh api "repos/${REPO_SLUG}" --jq .has_discussions
-probe projects          "projects (needs scope)"        yes gh project list --owner "$OWNER"
-probe org-rulesets      "org-wide rulesets"             no  gh api "orgs/${ORG}/rulesets"
-probe org-audit         "org audit log"                 no  gh api "orgs/${ORG}/audit-log"
-probe teams             "teams"                         yes gh api "orgs/${ORG}/teams"
-probe org-project       "org-level project"             yes gh project list --owner "$ORG"
+json_str() { # json_str <text> -> JSON string body (quotes/backslashes escaped)
+  printf '%s' "$1" \
+    | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' -e 's/\r/\\r/g' \
+    | tr -d '\000-\010\013\014\016-\037'
+}
 
-echo
-echo "JSON written to ${PROBE_JSON}"
+repo_reachable() { # is the probed repository itself reachable?
+  if [ -z "$REPO_REACHABLE" ]; then
+    if gh api "repos/${REPO_SLUG}" >/dev/null 2>&1; then REPO_REACHABLE=yes; else REPO_REACHABLE=no; fi
+  fi
+  [ "$REPO_REACHABLE" = "yes" ]
+}
+
+org_reachable() { # is the probed organization itself reachable?
+  if [ -z "$ORG_REACHABLE" ]; then
+    if gh api "orgs/${ORG}" >/dev/null 2>&1; then ORG_REACHABLE=yes; else ORG_REACHABLE=no; fi
+  fi
+  [ "$ORG_REACHABLE" = "yes" ]
+}
+
+value_is() { # value_is <got> <expected|expected|...>
+  local got e
+  got="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  while IFS= read -r e; do
+    [ -z "$e" ] && continue
+    e="$(printf '%s' "$e" | tr '[:upper:]' '[:lower:]')"
+    if [ "$got" = "$e" ]; then return 0; fi
+  done <<EOF
+$(printf '%s' "$2" | tr '|' '\n')
+EOF
+  return 1
+}
+
+emit() { # emit <key> <label> <verdict> <value>
+  local key="$1" label="$2" verdict="$3" value="$4"
+  printf '%-36s %-16s %s\n' "$label" "$verdict" "$(printf '%s' "$value" | cut -c1-70)"
+  ROWS+=("{\"key\":\"$(json_str "$key")\",\"label\":\"$(json_str "$label")\",\"value\":\"$(json_str "$value")\",\"verdict\":\"$(json_str "$verdict")\"}")
+}
+
+probe_row() { # probe_row <key> <label> <kind> <expected> <gate> <command...>
+  local key="$1" label="$2" kind="$3" expected="$4" gate="$5"
+  shift 5
+  local raw="" rc=0 http="" first="" value="" verdict="BLOCKED"
+
+  # The target itself must be reachable before a capability verdict means
+  # anything: a 404 from a repository that does not exist yet is not a
+  # statement about the platform.
+  case "$gate" in
+    repo)
+      if ! repo_reachable; then
+        emit "$key" "$label" "BLOCKED" "repository ${REPO_SLUG} is not reachable"
+        return 0
+      fi
+      ;;
+    org)
+      if ! org_reachable; then
+        emit "$key" "$label" "BLOCKED" "organization ${ORG} is not reachable"
+        return 0
+      fi
+      ;;
+  esac
+
+  raw="$("$@" 2>&1)" || rc=$?
+  if [[ "$raw" =~ \(HTTP\ ([0-9]{3})\) ]]; then http="${BASH_REMATCH[1]}"; fi
+  first="$(printf '%s' "$raw" | head -n 1)"
+  first="$(collapse "$first")"
+
+  case "$kind" in
+    presence)
+      if [ "$rc" -eq 0 ]; then
+        verdict="AVAILABLE"
+        value="reachable"
+      else
+        verdict="BLOCKED"
+        value="$(shorten "$first")"
+      fi
+      ;;
+    value)
+      if [ "$rc" -ne 0 ]; then
+        verdict="BLOCKED"
+        value="$(shorten "$first")"
+      elif [ -z "$first" ]; then
+        verdict="BLOCKED"
+        value="(no value reported)"
+      elif value_is "$first" "$expected"; then
+        verdict="AVAILABLE"
+        value="$first"
+      else
+        verdict="BLOCKED"
+        value="$first"
+      fi
+      ;;
+    capability)
+      if [ "$rc" -eq 0 ]; then
+        verdict="AVAILABLE"
+        case "$first" in
+          true | false) value="reachable ($first)" ;;
+          *)
+            if printf '%s' "$first" | grep -Eq '^[A-Za-z0-9._-]{1,40}$'; then
+              value="reachable ($first)"
+            else
+              value="reachable"
+            fi
+            ;;
+        esac
+      elif [ "$http" = "404" ]; then
+        # The endpoint answered: the feature exists but is not configured here.
+        verdict="AVAILABLE"
+        value="reachable, not configured (HTTP 404)"
+      else
+        verdict="BLOCKED"
+        value="$(shorten "$first")"
+      fi
+      ;;
+    enterprise)
+      if [ "$rc" -eq 0 ]; then
+        verdict="AVAILABLE"
+        value="reachable"
+      elif [ "$http" = "403" ] || [ "$http" = "404" ]; then
+        verdict="ENTERPRISE-ONLY"
+        value="paid plan required (HTTP ${http})"
+      else
+        verdict="BLOCKED"
+        value="$(shorten "$first")"
+      fi
+      ;;
+  esac
+
+  emit "$key" "$label" "$verdict" "$value"
+}
+
+printf '%-36s %-16s %s\n' "CAPABILITY" "VERDICT" "VALUE"
+printf '%s\n' "--------------------------------------------------------------------------------"
+
+# Repository-level capabilities.
+probe_row rulesets                 "rulesets API (repo level)"        presence   ""         repo gh api "repos/${REPO_SLUG}/rulesets"
+probe_row branch-protection        "branch protection"                 capability ""         repo gh api "repos/${REPO_SLUG}/branches/main/protection"
+probe_row environments             "environments (repo level)"         presence   ""         repo gh api "repos/${REPO_SLUG}/environments"
+probe_row actions                  "actions enabled"                   value      "true"     repo gh api "repos/${REPO_SLUG}/actions/permissions" --jq .enabled
+probe_row secret-push-prot         "secret push protection enabled"    value      "enabled"  repo gh api "repos/${REPO_SLUG}" --jq .security_and_analysis.secret_scanning_push_protection.status
+probe_row codeql                   "code scanning enabled"             value      "enabled"  repo gh api "repos/${REPO_SLUG}" --jq .security_and_analysis.code_scanning.status
+probe_row discussions              "discussions enabled"                value      "true"     repo gh api "repos/${REPO_SLUG}" --jq .has_discussions
+probe_row code-owner-review        "required code-owner review"        capability ""         repo gh api "repos/${REPO_SLUG}/branches/main/protection/required_pull_request_reviews" --jq .require_code_owner_review
+probe_row branch-push-restrictions "branch push restrictions"           capability ""         repo gh api "repos/${REPO_SLUG}/branches/main/protection/restrictions"
+probe_row ruleset-bypass-lists     "ruleset bypass lists"              capability ""         repo gh api "repos/${REPO_SLUG}/rulesets" --jq '[.[] | (.bypass_actors // []) | length] | add // 0'
+
+# Organization-level capabilities. The organization does not exist until Lab 00
+# creates it, so these rows report BLOCKED until then - which is a statement
+# about the environment, not about the platform.
+probe_row teams                    "teams"                             presence   ""         org  gh api "orgs/${ORG}/teams"
+probe_row org-rulesets             "org-wide rulesets"                 enterprise ""         org  gh api "orgs/${ORG}/rulesets"
+probe_row org-audit                "org audit log"                     enterprise ""         org  gh api "orgs/${ORG}/audit-log"
+
+# Projects (v2) live under the organization owner. There is exactly one
+# projects row: --owner "$OWNER" and --owner "$ORG" are the same query,
+# because OWNER is derived from ORG. This row needs the `read:project`
+# scope; without it `gh` refuses and the row is BLOCKED with that message.
+probe_row projects                 "projects (needs read:project scope)" presence  ""        none gh project list --owner "$OWNER" --format json
+
+# One JSON document: [{"key":…,"label":…,"value":…,"verdict":…}, …]
+{
+  printf '['
+  first=1
+  for row in ${ROWS[@]+"${ROWS[@]}"}; do
+    if [ "$first" -eq 1 ]; then first=0; else printf ','; fi
+    printf '%s' "$row"
+  done
+  printf ']\n'
+} > "$PROBE_JSON"
+
+printf '\nJSON written to %s\n' "$PROBE_JSON"
 ```
 
 - [ ] **Step 3: Run the probe against the current repo and confirm it does not crash**
@@ -1444,11 +1649,9 @@ belongs in `curriculum/` instead.
 
 ## Provenance
 
-Every file here ends with a provenance footer:
-
-```html
-<!-- produced-by: Lab 05 — branch-rules -->
-```
+Every file here ends with a provenance footer — an HTML comment naming the lab
+that produced the file, for example
+`<!-- produced-by: Lab 05 — branch-rules -->`.
 
 `curriculum/scripts/check-docs.sh` verifies that footer is present on every file
 and that the referenced lab exists. Run it before you open a PR.
@@ -1580,12 +1783,15 @@ checked=0
 
 while IFS= read -r file; do
   checked=$((checked + 1))
-  if ! footer="$(grep -E '^<!-- produced-by: Lab [0-9]{2} — [a-z0-9-]+ -->$' "$file")"; then
+  # -m1 takes the FIRST matching footer only. A document may also show the
+  # footer as an example; matching several lines would splice several lab
+  # numbers into one and make the lab lookup below meaningless.
+  if ! footer="$(grep -m1 -E '^<!-- produced-by: Lab [0-9]{2} — [a-z0-9-]+ -->$' "$file")"; then
     printf 'MISSING FOOTER  %s\n' "${file#"${REPO_ROOT}/"}"
     fail=$((fail + 1))
     continue
   fi
-  lab_num="$(printf '%s' "$footer" | sed -E 's/^<!-- produced-by: Lab ([0-9]{2}) .*/\1/')"
+  lab_num="$(printf '%s' "$footer" | sed -n -E 's/^<!-- produced-by: Lab ([0-9]{2}) .*/\1/p' | head -n 1)"
   # The labs directory does not exist until Phase 4; skip the existence check
   # until then rather than failing the whole check on an empty tree.
   if [ -d "$LABS_DIR" ]; then
@@ -5113,21 +5319,32 @@ git commit -m "docs: add Lab 12 - governance and the audit trail"
 **This task performs outward-facing actions and must be confirmed with the user
 immediately before it starts.**
 
-**Files:** none (environment-only)
+**Files:**
+- Modify: `.github/ISSUE_TEMPLATE/config.yml` (the placeholder substitution from `curriculum/setup.md` §6)
+- Modify: `curriculum/enterprise-mapping.md` (the probe table from Step 6)
 
 **Interfaces:**
 - Consumes: `curriculum/setup.md`
-- Produces: the organization, teams, three repositories, the teammate account, and the transferred lab repository
+- Produces: the organization, teams, three repositories, the teammate account (created by the user, not by the agent), and the transferred lab repository
 
 - [ ] **Step 1: Confirm with the user**
 
-State plainly what will happen: a GitHub organization named `$ORG_LOGIN`
-(your own handle plus `-emu`) will be created under their account; a second
-GitHub account will be created by **them** (not by the agent) for the teammate
-simulator; the lab repository will be **transferred** into the organization,
-changing its URL to `github.com/$ORG_LOGIN/xghcollab` (the old URL redirects
-permanently); and three sibling repositories will be created. Ask for explicit
-confirmation.
+State plainly what will happen:
+
+- A GitHub organization named `$ORG_LOGIN` (your own handle plus `-emu`) will
+  be created under your account. **That login is global and permanent** — once
+  claimed it belongs to you, and no one else can ever use it.
+- A second GitHub account will be created by **you** (not by the agent) for the
+  teammate simulator.
+- Three sibling repositories will be created, and they will be **public**.
+- The teammate will be granted `push` on the lab repository through
+  `team-core`.
+- The lab repository will be **transferred** into the organization, changing its
+  URL to `github.com/$ORG_LOGIN/xghcollab`. The old URL redirects permanently,
+  and the transfer can be reversed — but the change is outward-facing and
+  visible to anyone watching the account.
+
+Ask for explicit confirmation before running any of it.
 
 - [ ] **Step 2: The user creates the teammate account**
 
@@ -5169,6 +5386,21 @@ Expected: all assertions pass.
 
 ---
 
+### Task 5.2: The learner's run
+
+**This is the learner's work, not the agent's.** The agent's job is to be
+available and to fix the kit when a lab's instructions turn out to be wrong.
+
+The learner works through Labs 01–12 in order, in the learner environment, and
+each lab ends in a merged pull request. When they are done, `main`'s history
+tells the story of the twelve labs.
+
+**Phase 7 cannot run before this does.** The final audit checks the state the
+learner's run produces, so if the learner has not finished, defer Phase 7 —
+do not run it against a rehearsal environment and call it the learner's.
+
+---
+
 ## Phase 6 — Rehearsal (proves the kit works)
 
 ### Task 6.1: Rehearse Labs 01–12 in a throwaway organization
@@ -5176,80 +5408,154 @@ Expected: all assertions pass.
 **Why a throwaway org.** The learner's repository history must tell the story of
 the 12 labs in order, one merged PR each. Rehearsing inside the learner's
 repository would double every PR. So the rehearsal runs against a separate
-organization with the same scripts, driven by `env.sh`.
+organization, in a **separate working tree**, driven by `env.sh`'s tier switch.
+
+**This task creates and deletes outward-facing objects, so it needs the same
+consent gate as Phase 5.** Step 1 and Step 6 both ask.
 
 **Files:** none in the learner's repository; the rehearsal organization is
-created and deleted.
+created, and deleted in Phase 7.
 
 **Interfaces:**
 - Consumes: the full kit, plus the teammate account
 - Produces: a defect list; a proven kit
 
-- [ ] **Step 1: Create the rehearsal organization and mirror the repositories**
+- [ ] **Step 1: Confirm with the user**
 
-Resolve the names first — the rehearsal organization is derived from your
-account, exactly like the learner environment:
+State plainly what will happen: a **second** GitHub organization named
+`$REHEARSAL_ORG` (your handle plus `-rehearsal`) will be created under your
+account; four repositories inside it will be created and made public; three
+teams will be created; and the organization will be deleted in Phase 7, which
+destroys its history permanently. Ask for explicit confirmation.
+
+- [ ] **Step 2: Create the rehearsal organization**
+
+**GitHub does not expose organization creation on github.com** — there is no
+`POST /orgs`, as `curriculum/setup.md` §2.1 explains. It is a browser flow:
+
+Go to <https://github.com/organizations/new> and create it, with the login
+exactly `$REHEARSAL_ORG`. Then verify:
 
 ```bash
 source curriculum/scripts/env.sh
+gh api "orgs/${REHEARSAL_ORG}" --jq .login
 ```
 
+Expected: your rehearsal organization login.
+
+- [ ] **Step 3: Mirror the repositories, the teams and the membership**
+
 ```bash
-gh api --method POST orgs -f "login=${REHEARSAL_ORG}" -f "profile_name=${REHEARSAL_ORG}"
-gh repo create "${REHEARSAL_ORG}/xghcollab"   --public
+gh repo create "${REHEARSAL_ORG}/xghcollab"   --public --add-readme
 gh repo create "${REHEARSAL_ORG}/platform-api" --public --add-readme
 gh repo create "${REHEARSAL_ORG}/shared-lib"   --public --add-readme
 gh repo create "${REHEARSAL_ORG}/web-app"      --public --add-readme
-gh api --method PUT "orgs/${REHEARSAL_ORG}/members/${TEACHME}" --jq .state
+
+gh api --method POST "orgs/${REHEARSAL_ORG}/teams" -f name=team-core \
+  -f description='Core money logic' -f privacy=closed
+gh api --method POST "orgs/${REHEARSAL_ORG}/teams" -f name=team-platform \
+  -f description='Platform and APIs' -f privacy=closed
+gh api --method POST "orgs/${REHEARSAL_ORG}/teams" -f name=team-web \
+  -f description='Web clients' -f privacy=closed
+
+gh api --method PUT "orgs/${REHEARSAL_ORG}/memberships/${TEACHME}" --jq .state
 ```
 
-Create the same three teams and grant the same access, mirroring `env.sh`.
+Verify every object you created — a rehearsal that silently failed to create
+its organization would still report success otherwise:
 
-- [ ] **Step 2: Push the kit into the rehearsal repository**
+```bash
+gh api "orgs/${REHEARSAL_ORG}" --jq .login
+for r in xghcollab platform-api shared-lib web-app; do
+  printf '%-14s ' "$r"
+  gh api "repos/${REHEARSAL_ORG}/${r}" --jq .full_name
+done
+for t in team-core team-platform team-web; do
+  printf '%-14s ' "$t"
+  gh api "orgs/${REHEARSAL_ORG}/teams/${t}" --jq .slug
+done
+```
+
+Expected: four repository names, three team slugs, and your organization login.
+
+The teammate must accept the organization invitation before their membership
+becomes `active` — the same rule as `curriculum/setup.md` §2.3.
+
+- [ ] **Step 4: Push the kit into the rehearsal repository**
+
+From the **learner's** clone:
 
 ```bash
 git remote add rehearsal "https://github.com/${REHEARSAL_ORG}/xghcollab.git"
 git push rehearsal main
 ```
 
-- [ ] **Step 3: Rehearse each lab against the rehearsal org**
+- [ ] **Step 5: Rehearse each lab in a separate clone**
 
-For labs 01 through 12, in order, run the lab's tasks with the environment
-overridden:
+The rehearsal runs in its own working tree, so the learner's checkout is never
+touched and no lab artefact can end up in the learner's history:
 
 ```bash
-export REPO_SLUG="${REHEARSAL_ORG}/xghcollab"
-export ORG="${REHEARSAL_ORG}"
+git clone "https://github.com/${REHEARSAL_ORG}/xghcollab.git" ../xghcollab-rehearsal
+cd ../xghcollab-rehearsal
+export XGH_TIER=rehearsal
+source curriculum/scripts/env.sh
+echo "$XGH_TIER -> $ORG_LOGIN / $REPO_SLUG"
 ```
 
-Perform each lab's tasks as described, then run that lab's `verify.sh`. **Any
-FAIL is a kit defect**: fix the kit in the learner's repository, re-push to the
-rehearsal repository, and re-run the lab.
+Expected: `rehearsal -> <your-handle>-rehearsal / <your-handle>-rehearsal/xghcollab`.
+
+**The tier switch is what makes the rehearsal a mirror.** It sets `ORG_LOGIN`,
+`REPO_SLUG`, `ORG`, `OWNER`, `REPO_API`, `REPO_SHARED` and `REPO_WEB_APP` from
+one variable — so the labs cannot reach back into the learner's organization
+or its sibling repositories. Overriding `REPO_SLUG` alone does not: the
+sibling repositories derive from `ORG`, and `ORG_LOGIN` would still name the
+learner's organization.
+
+For labs 01 through 12, in order, run the lab's tasks as described, then run
+that lab's `verify.sh`. **Any FAIL is a kit defect**: fix the kit in the
+learner's repository, push it to the rehearsal repository, and re-run the lab.
+
+```bash
+# from the learner's clone:
+git push rehearsal main
+# then, in the rehearsal clone:
+git pull origin main
+```
 
 Record every defect in a list. The goal is zero failures.
 
-- [ ] **Step 4: Verify the whole chain**
+- [ ] **Step 6: Verify the whole chain**
+
+In the rehearsal clone:
 
 ```bash
-REPO_SLUG="${REHEARSAL_ORG}/xghcollab" ORG="${REHEARSAL_ORG}" \
-  bash curriculum/labs/verify-all.sh
+XGH_TIER=rehearsal bash curriculum/labs/verify-all.sh
 ```
+
 Expected: every lab reports PASS.
 
-- [ ] **Step 5: Delete the rehearsal organization**
+- [ ] **Step 7: Record the rehearsal's results**
+
+Before the organization is deleted, record what the rehearsal produced — it is
+the only evidence the rehearsal ever happened:
 
 ```bash
-gh api --method DELETE "orgs/${REHEARSAL_ORG}"
-git remote remove rehearsal
+gh pr list --repo "${REHEARSAL_ORG}/xghcollab" --state merged \
+  --json number,title --limit 50
 ```
 
-The learner environment is untouched by the rehearsal.
+Save that list and the defect list alongside the plan. The organization itself
+is deleted in Phase 7.
 
 ---
 
 ## Phase 7 — Delivery and audit
 
 ### Task 7.1: Final audit against the spec's acceptance criteria
+
+**This task audits the learner's run, so Task 5.2 must have happened first.**
+Do not run it against a rehearsal environment and call that the learner's.
 
 **Files:**
 - Modify: `curriculum/enterprise-mapping.md` (final probe results)
@@ -5263,7 +5569,8 @@ The learner environment is untouched by the rehearsal.
 ```bash
 bash curriculum/labs/verify-all.sh
 ```
-Expected: all 12 labs PASS.
+
+Expected: all **13** labs PASS — Lab 00 through Lab 12.
 
 - [ ] **Step 2: Run the doc provenance check**
 
@@ -5274,41 +5581,78 @@ Expected: `0 problem(s)`.
 
 - [ ] **Step 3: Check the acceptance criteria from the spec**
 
+Every row below names a command that can fail. A row that says "read the file"
+is not a check.
+
 | # | Criterion | How to check |
 |---|---|---|
 | 1 | `verify-all.sh` passes for all 12 labs after a clean run from Lab 00 | Step 1 |
-| 2 | Every lab README has scenario, tasks, commands, success criteria, "What this solves", "Enterprise reality", "Resume point" | `grep -L "Enterprise reality" curriculum/labs/*/README.md` returns nothing |
-| 3 | Every lab has a `hints.md` with three levels and a `verify.sh` with non-empty assertions | `ls curriculum/labs/*/hints.md curriculum/labs/*/verify.sh`; `grep -c 'ok \"' curriculum/labs/*/verify.sh` |
-| 4 | `enterprise-mapping.md` exists, is probe-verified, and records the three corrections | Read the file |
-| 5 | `feature-glossary.md` covers the required breadth | Read against the list in Task 3.1 |
-| 6 | `toolchain.md` lists every tool with a Windows install command and its lab | Read the tables |
-| 7 | Every `docs/` file has a footer; every `curriculum/` file has the banner | `check-docs.sh`; `grep -L "Training artifact" curriculum/**/*.md` |
-| 8 | The git history tells the story of the 12 labs in order | `git log --oneline --first-parent main` shows 12 merged PRs, one per lab |
+| 2 | Every lab README has scenario, tasks, exact commands, success criteria, "What this solves", "Enterprise reality", and a "Resume point" SHA | `for f in curriculum/labs/*/README.md; do for h in "## What you will practise" "## Tasks" "## Success criteria" "## What this solves" "## Enterprise reality" "## Resume point"; do grep -qF "$h" "$f" \|\| echo "MISSING $h in $f"; done; done` — expect no output |
+| 3 | Every lab has a `hints.md` with three levels and a `verify.sh` with non-empty assertions | `for f in curriculum/labs/*/hints.md; do [ "$(grep -cE '^[0-9]+\. ' "$f")" -ge 3 ] \|\| echo "FEW LEVELS $f"; done`; `for f in curriculum/labs/*/verify.sh; do grep -qE '(^|[[:space:]])(ok|check|check_contains) ' "$f" \|\| echo "NO ASSERTIONS $f"; done` — expect no output |
+| 4 | `enterprise-mapping.md` exists, is probe-verified, and records the three corrections | `grep -qF "Org-wide rulesets are Team/Enterprise" curriculum/enterprise-mapping.md`; `grep -qF "Required code-owner review is available on public repos on Free" curriculum/enterprise-mapping.md`; `grep -qF "Branch push restrictions and ruleset bypass lists require an org-owned repo" curriculum/enterprise-mapping.md`; `grep -qF "https://docs.github.com" curriculum/enterprise-mapping.md` |
+| 5 | `feature-glossary.md` covers the required breadth | `for t in Issues Discussions "Projects v2" Pull requests CODEOWNERS "Branch protection" Rulesets "GitHub Actions" Environments Releases Packages Codespaces "Merge queue" CodeQL Dependabot "Secret scanning" Webhooks "Audit log" "Enterprise Managed Users" "SAML SSO"; do grep -qiF "$t" curriculum/feature-glossary.md \|\| echo "MISSING $t"; done` — expect no output |
+| 6 | `toolchain.md` lists every tool with a Windows install command and its lab | `for f in curriculum/toolchain.md; do grep -qF "Windows install" "$f" \|\| echo "NO WINDOWS COLUMN"; done`; and every row of the Required table names a Lab and a Windows install command |
+| 7 | Every `docs/` file has a footer; every `curriculum/` file has the banner | `bash curriculum/scripts/check-docs.sh`; `find curriculum -name '*.md' -print0 \| xargs -0 -I{} sh -c 'head -1 "{}" \| grep -q "^> 🧪 Training artifact" \|\| echo "MISSING BANNER: {}"'` — expect no output. **Do not use `curriculum/**/*.md`**: `globstar` is off by default in bash, so `**` collapses to `*` and the check silently inspects the wrong files |
+| 8 | The git history tells the story of the 12 labs in order, each as a merged PR | `git log --first-parent --merges --oneline main \| wc -l` is at least 12, and `git log --first-parent --merges --oneline main` lists them in lab order. `--merges` matters: a squashed merge produces no merge commit, so a *correct* history would otherwise fail the check |
 
-- [ ] **Step 4: Commit the final state**
+- [ ] **Step 4: Refresh the capability probe results**
 
 ```bash
-git add -A
+bash curriculum/scripts/probe-capabilities.sh
+```
+
+Paste the table into the `## Your environment's actual results` section of
+`curriculum/enterprise-mapping.md`, and note every row that disagrees with the
+§8 matrix.
+
+- [ ] **Step 5: Delete the rehearsal organization**
+
+Only if Task 6.1 created one. **This is permanent** — it destroys the
+organization and all four repositories, and their history with them. Confirm
+with the user first, and only after the audit above has passed.
+
+```bash
+gh api --method DELETE "orgs/${REHEARSAL_ORG}"
+git remote remove rehearsal
+```
+
+- [ ] **Step 6: Commit the final state**
+
+```bash
+git add curriculum/enterprise-mapping.md
 git commit -m "docs: record final environment capability probe results"
 ```
+
+Stage the file by name. `git add -A` would sweep in editor droppings, scratch
+files and anything else in the working tree.
 
 ---
 
 ## Execution Notes
 
 **Order of execution.** Phases 0–4 are construction and can run in one pass.
-Phase 5 needs the user. Phase 6 needs the teammate account, so it follows
-Phase 5. Phase 7 closes it out.
+Phase 5 needs the user: the environment is provisioned with their consent, and
+then *they* work the labs (Task 5.2). Phase 6 rehearses the kit in a
+throwaway organization, and follows Phase 5 because it needs the teammate
+account. Phase 7 audits the learner's run, so it follows Task 5.2.
 
 **What the agent should not do.** Do not create the teammate account — the
 user creates it, and an agent registering an account under someone's email
 address is not appropriate. Do not merge anything into the learner's `main`
-without the user's say-so. Do not delete the rehearsal organization until
-Phase 6 passes.
+without the user's say-so. Do not delete the rehearsal organization before
+Phase 7 has passed, and not without the user's confirmation.
+
+**One rule for a failing assertion.** When a `verify.sh` assertion fails,
+decide which of two things happened, and act accordingly:
+
+- **The API returned a shape the assertion did not expect.** Fix the
+  assertion — and say so in the commit message, and keep the assertion
+  meaningful. Do not weaken it into something that always passes.
+- **The learner did not do the task.** Leave the assertion alone.
+
+This overrides "any FAIL is a kit defect" from Task 6.1: a rehearsal failure
+can be a kit defect *or* a stale environment, and the distinction matters.
 
 **Where the plan can legitimately diverge.** The GitHub API returns slightly
 different shapes over time, and some plan gates are not discoverable from
-documentation alone. When a `verify.sh` assertion fails because the API
-returned an unexpected shape rather than because the learner did the wrong
-thing, fix the assertion — and say so in the commit message. When it fails
-because the learner did not do the task, leave it alone.
+documentation alone.
