@@ -1,0 +1,143 @@
+# Lab 07 — Ownership is code
+
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+
+**Scenario.** _`src/domain/` is core money logic. A change there should not merge
+without someone from the core team looking at it._
+
+**Estimated time:** 60 minutes
+**Prerequisites:** Lab 06
+
+## What you will practise
+
+- **Ownership as a file, not a Slack message.** A path-to-team map that lives in
+  git is reviewable, and it is enforced by the platform rather than by
+  remembering.
+- **How the patterns resolve.** The last matching pattern wins — and you can
+  prove it.
+- **Building the check the platform cannot express.** The native rule is about
+  _paths_; independence of review is a different property, and it needs code.
+- **A convention enforced by a job.** Branch names are not a style guide when a
+  check reads them.
+
+> **Note.** This lab's verifier reads one file from your **working tree**
+> (`docs/runbooks/code-ownership.md`), so run it from the repository root.
+
+## Tasks
+
+### 1. Write `.github/CODEOWNERS`
+
+A team handle must name your organization literally — a file committed to git
+cannot read a shell variable — so substitute `{{ORG_LOGIN}}` with your
+organization's login (`$ORG_LOGIN` from `curriculum/scripts/env.sh`):
+
+```
+# Default owner for everything in this repository.
+*                               @{{ORG_LOGIN}}/team-platform
+
+# Core money logic. Last match wins, so this overrides the rule above.
+/src/domain/                   @{{ORG_LOGIN}}/team-core
+
+# Operational documentation.
+/docs/runbooks/                @{{ORG_LOGIN}}/team-platform
+
+# The training overlay.
+/curriculum/                   @{{ORG_LOGIN}}/team-web
+```
+
+Note the ordering rule — **the last matching pattern wins**. Deliberately
+include a rule that is overridden by a later one, and prove which applies by
+opening a pull request that touches both paths and reading who got requested.
+
+### 2. Watch the auto-request happen
+
+Open a pull request touching `src/domain/pricing.ts`. Observe that GitHub
+**auto-requests** the team for review.
+
+### 3. Enforce it
+
+Turn on "require review from code owners" for `main`. On a public repository
+this is available on the Free plan — **verify it empirically** rather than
+assuming. Confirm the merge button stays disabled until a `team-core` member
+approves.
+
+### 4. Then build the check the native rule _cannot_ express
+
+Native code-owner review does not stop a team member from approving their own
+team's code when they are also the pull request author. Write a
+`codeowner-approval` CI job that:
+
+- parses `.github/CODEOWNERS`,
+- computes which paths the pull request touched, via the files API:
+
+  ```bash
+  gh api repos/$REPO_SLUG/pulls/<n>/files --jq '.[].filename'
+  ```
+
+  (`github.event.pull_request.changed_files` is a _count_, not a list.)
+
+- fails unless an approving review came from an owner **who is not the pull
+  request author**.
+
+This is a real production pattern, not a workaround — teams need it even on
+Enterprise, because the platform rule is about _paths_, not about
+_independence of review_.
+
+### 5. Also enforce a branch naming convention
+
+With the same technique: a job that checks the head branch name matches
+
+```
+^(feat|fix|docs|chore|hotfix|lab)/[a-z0-9-]+$
+```
+
+The `hotfix` and `lab` prefixes are not optional: Lab 09 creates a `hotfix/…`
+branch, and the kit's own branches are `lab/NN-slug`. A regex that rejects them
+fails the kit's own pull requests — and if this job is a required status check,
+the hotfix pull request cannot merge even with a bypass.
+
+### 6. Produce the artifact
+
+Write `docs/runbooks/code-ownership.md`: the map, who to ask, how to request an
+exception, and why the "not the author" rule exists.
+
+End with:
+
+```
+<!-- produced-by: Lab 07 — ownership-codeowners -->
+```
+
+## Success criteria
+
+- `.github/CODEOWNERS` exists on `main` and parses.
+- A pull request touching `/src/domain/` requested a `team-core` reviewer.
+- A `codeowner-approval` job exists in CI and has run.
+- `docs/runbooks/code-ownership.md` exists with a correct footer.
+
+## What this solves
+
+_Enforceability + Traceability._ "The core team owns this" becomes an
+enforceable rule instead of a Slack message; and every pull request names its
+accountable owners.
+
+## Enterprise reality
+
+There are two different things here, and only one of them is paid. The
+**branch-protection** sub-setting "Require review from Code Owners" is
+available on public repositories on the Free plan — that is what step 3 turns
+on. The **ruleset** rule `pull_request.require_code_owner_review` is the paid
+variant. On Free and Team, rulesets give you auto-requesting only — which is
+exactly why the self-built CI check is worth writing.
+
+## Resume point
+
+The commit you started this lab from:
+
+```
+49e8f7f700cff7830b0821b5bb878736818d6736
+```
+
+That is the tip of `main` when the kit was built. If you have already committed
+anything for an earlier lab, record your own instead — `git rev-parse HEAD`,
+run before you branched — and write it here. It is how you come back if you
+get lost.
