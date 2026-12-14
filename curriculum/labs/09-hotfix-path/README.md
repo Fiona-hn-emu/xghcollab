@@ -124,6 +124,19 @@ _Enforceability without paralysis._ Emergency and routine changes each follow
 their own track; governance is fast where it must be fast and strict where it
 must be strict.
 
+## Enterprise reality
+
+GHE adds the **merge queue** — which re-tests each pull request against the
+current `main` before merging it — and that is the modern answer to the class
+of problem this lab dramatises. It is not, however, a hotfix mechanism: a merge
+queue makes a _routine_ merge safe when the target branch moves underneath it.
+It does not give you a way to ship at 23:40 something `main` cannot accept
+yet.
+
+On GHE a bypass is also a first-class audit event rather than something you
+reconstruct afterwards, so "who authorised this?" is a query against the org
+audit log. That is the difference Lab 12 goes and builds by hand.
+
 ## Resume point
 
 The commit you started this lab from:
