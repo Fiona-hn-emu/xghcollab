@@ -1,3 +1,5 @@
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+
 # Design: `xghcollab` — GitHub Enterprise Collaboration Lab Curriculum
 
 - **Status:** Draft for user review

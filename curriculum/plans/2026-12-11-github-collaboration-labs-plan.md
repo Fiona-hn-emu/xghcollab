@@ -1,3 +1,5 @@
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+
 # GitHub Collaboration Lab Curriculum — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -53,7 +55,7 @@ These apply to every task. Each task's steps implicitly include them.
 
 **Interfaces:**
 - Consumes: nothing
-- Produces: `.gitattributes` (LF normalisation for all text files), a `.gitignore` that excludes `node_modules/`, `dist/`, `coverage/`, `.env`, `*.tsbuildinfo`, `.pnpm-store/`, `*.log`, `TestResults/`
+- Produces: `.gitattributes` (LF normalisation for all text files), a `.gitignore` that excludes `node_modules/`, `.pnpm-store/`, `dist/`, `build/`, `coverage/`, `.vitest/`, `.env`, `*.tsbuildinfo`, `*.log`, and `*.stackdump`
 
 - [ ] **Step 1: Create `.gitattributes`**
 
@@ -1437,7 +1439,7 @@ belongs in `curriculum/` instead.
 |---|---|---|
 | `adr/` | Architecture decision records | Lab 02, Lab 12 |
 | `api/` | API reference | Lab 01, Lab 10 |
-| `runbooks/` | Operational runbooks | Lab 05, Lab 08, Lab 09, Lab 11 |
+| `runbooks/` | Operational runbooks | Lab 04, Lab 05, Lab 06, Lab 07, Lab 08, Lab 09, Lab 11, Lab 12 |
 | `onboarding/` | Guides for new team members | Lab 00 |
 
 ## Provenance
@@ -1504,9 +1506,21 @@ One file per endpoint. Written when the endpoint ships, not before.
 
 | Endpoint | Status | Document |
 |---|---|---|
-| `GET /orders` | Shipped | — |
-| `POST /orders` | Shipped | — |
-| `GET /orders/export.csv` | In progress (Lab 01) | — |
+| `GET /orders` | Planned — no HTTP server exists yet | — |
+| `POST /orders` | Planned — no HTTP server exists yet | — |
+| `GET /orders/export.csv` | In progress (Lab 01) | `orders-export.md` |
+
+> **There is no HTTP server in this repository.** The substrate is a domain and
+> application layer with no transport, so the two endpoints above are a *plan*,
+> not a shipped surface. They are listed so the shape of the API is on record
+> for Lab 01 to extend — not because they answer requests.
+
+Two documents are added by the labs:
+
+| Document | Produced in |
+|---|---|
+| `orders-export.md` | Lab 01 |
+| `shared-tax-table.md` | Lab 10 |
 
 <!-- produced-by: Lab 00 — setup -->
 ```
@@ -1526,6 +1540,9 @@ What to do when something is on fire, or when a policy needs explaining.
 | `flaky-test-triage.md` | A CI check that fails intermittently | Lab 06 |
 | `security-incident.md` | A credential leaked | Lab 11 |
 | `offboarding.md` | Someone is leaving | Lab 12 |
+| `review-policy.md` | What "approved" means here | Lab 04 |
+| `code-ownership.md` | Who owns which path, and why | Lab 07 |
+| `governance-summary.md` | The audit trail, summarised | Lab 12 |
 
 <!-- produced-by: Lab 00 — setup -->
 ```
@@ -2411,8 +2428,9 @@ git commit -m "docs: add devcontainer and environment provisioning runbook"
 
 # The GitHub Collaboration Curriculum
 
-Twelve labs that teach enterprise GitHub collaboration by performing it.
-Roughly ten hours in total, one hour per lab.
+Twelve labs that teach enterprise GitHub collaboration by performing it, plus
+a `00-setup` onboarding unit that provisions the environment. Roughly ten to
+twelve hours in total, about an hour per lab.
 
 > **This directory is a training overlay.** A real enterprise repository would
 > not contain it. Delete this directory before your repository goes to
@@ -2431,7 +2449,7 @@ Roughly ten hours in total, one hour per lab.
 | Lab | Topic | Produces |
 |---|---|---|
 | [00](labs/00-setup/) | Provision the environment | Org, teams, repositories, teammate account |
-| [01](labs/01-issue-to-pr/) | Issue → branch → PR | `src/application/exportReport.ts`, `docs/api/` |
+| [01](labs/01-issue-to-pr/) | Issue → branch → PR | `src/application/exportReport.ts` extended with `exportOrderCsv`, `docs/api/orders-export.md` |
 | [02](labs/02-triage-and-discuss/) | Triage and discuss | `docs/adr/ADR-0001-export-status-transport.md` |
 | [03](labs/03-iteration-board/) | The iteration board | A Projects v2 board with custom fields |
 | [04](labs/04-code-review/) | Code review, both sides | Review threads, an approval, a recorded bypass |
@@ -2466,7 +2484,7 @@ Roughly ten hours in total, one hour per lab.
 - Each lab has a `hints.md` with three escalating levels of nudge. Read one
   level, try again, read the next.
 - `curriculum/labs/verify-all.sh` runs every verification script in order and
-  reports the first lab that is not yet satisfied.
+  lists the labs that failed.
 - `curriculum/scripts/reset.sh` returns the environment to a clean slate if
   you want to restart a lab.
 ````
@@ -2477,6 +2495,11 @@ A reference table, not a tutorial. Required entries (from the source discussion,
 expanded): Issues; Issue types; Issue dependencies and sub-issues; Labels; Milestones; Discussions; Projects v2 (custom fields, iterations, views, roadmap, formulas); Pull Requests; PR templates; Draft PRs; Reviews and review threads; CODEOWNERS; Branch protection; Rulesets; GitHub Actions; Environments and deployment protection rules; Releases; Packages; Codespaces; Copilot; GitHub Apps; Personal access tokens (classic and fine-grained); Merge queue; CodeQL; Dependabot; Secret scanning and push protection; Dependency review; SBOM and artifact attestations; Webhooks; REST and GraphQL APIs; Audit log; Enterprise Managed Users; SAML SSO; Insights and repository analytics; Security advisories.
 
 Each entry gets: **what it is** (one sentence), **who uses it**, **the question it answers**, and **which lab exercises it** (or "not exercised — see the enterprise mapping"). Use a definition-list format, one block per feature, in the order above.
+
+Finish with a short closing entry, **for context only**: GitLab, Bitbucket and
+Azure DevOps. They solve the same problems with different vocabulary, and
+knowing which GitHub feature maps to which is what makes a collaboration policy
+portable. None of them is exercised by a lab.
 
 - [ ] **Step 3: Commit**
 
@@ -2530,7 +2553,7 @@ what this curriculum does instead where Enterprise is required.
 | Branch protection | Available | Lab 05 |
 | Rulesets (repo level) | Available | Lab 05, Lab 09 |
 | Rulesets — commit-message rules | Available | Lab 05 |
-| Rulesets — bypass lists | Available (org repo) | Lab 05, Lab 09 |
+| Rulesets — bypass lists | Available (org repo) | Lab 05, Lab 09, Lab 12 |
 | Rulesets — org-wide, many repos | **Emulated** | Lab 05, Lab 12 |
 | Restrict who can push | Available (Free org, public repo) | Lab 05 |
 | Require review from code owners | Available (public repo) | Lab 07 |
@@ -2544,6 +2567,52 @@ what this curriculum does instead where Enterprise is required.
 | Enterprise Managed Users | **Emulated** | Lab 12 |
 | SAML SSO, SCIM, IP allow list | **Documented** | — |
 | Internal repositories | **Documented** | Lab 10 |
+| Merge conflict / stale-approval / multiple-approver variants | varies | Edge cases inside Labs 04, 05, 09 |
+
+## Sources consulted for this baseline
+
+- `https://docs.github.com/en/get-started/learning-about-github/githubs-plans`
+  — per-plan feature lists.
+- `https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches`
+  — "Protected branches are available in public repositories with GitHub Free and
+  GitHub Free for organizations"; "Actors may only be added to bypass lists when
+  the repository belongs to an organization"; "You can enable branch
+  restrictions in public repositories owned by a GitHub Free organization…"
+- `https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets`
+  — "Rulesets are available in public repositories with GitHub Free and GitHub
+  Free for organizations"; "A ruleset… applies to a repository **or to multiple
+  repositories in an organization for customers on GitHub Team and GitHub
+  Enterprise plans**"; and the aggregation rule: *"If the same rule is defined
+  in different ways across the aggregated rulesets, the most restrictive version
+  of the rule applies."*
+- `https://docs.github.com/en/get-started/learning-about-github/githubs-plans`
+  — "120 GitHub Codespaces core hours per month", "500 MB GitHub Packages
+  storage", "Deployment protection rules for public repositories", "Team access
+  controls for managing groups" (Free for organizations).
+
+## Corrections found during design
+
+These three are the ones most likely to be reintroduced by accident, so they
+are written down rather than left implicit in the matrix:
+
+1. **Org-wide rulesets are Team/Enterprise**, not available on a Free org. A
+   Free organization applies rulesets per repository only.
+2. **Required code-owner review is available on public repos on Free** — it is
+   not a Team/Enterprise-only feature. (The *ruleset* rule
+   `pull_request.require_code_owner_review` is the paid variant; the
+   branch-protection sub-setting is Free on public repositories.)
+3. **Branch push restrictions and ruleset bypass lists require an org-owned
+   repository.** A personal-account repository on the Free plan cannot use
+   either, which is why Lab 00 transfers this one into an organization.
+
+## If you make the repository private
+
+The baseline above assumes a **public** repository, and the curriculum is built
+on that. Making it private changes the free-plan feature set materially:
+Actions minutes become metered, CodeQL for private repositories is not
+available on the Free plan, and secret scanning is not enabled by default. If
+you switch, re-run the probe and correct the rows that disagree — that is what
+the "Your environment's actual results" section below is for.
 
 ## Enterprise-only capabilities in detail
 
@@ -2600,8 +2669,12 @@ Identity and network controls rather than collaboration mechanics. Documented
 with the risk each addresses; not reproduced.
 ```
 
-After writing, **replace the "Available"/"Emulated"/"Documented" markers with
-the actual probe output** from Lab 00, and add a section:
+After writing, run the probe from Lab 00 and **fill in the "Your environment's
+actual results" section below** with the real output. Keep the Available /
+Emulated / Documented markers in the matrix — they are the classification the
+matrix exists to convey. The probe tells you where *your* plan differs from the
+baseline, not where to reclassify the feature. Note every row that disagrees,
+and say why.
 
 ```markdown
 ## Your environment's actual results
@@ -2617,20 +2690,22 @@ Structure: three tables — **Required** (used by a lab; the lab is blocked with
 
 Required tools:
 
-| Tool | Lab | Windows install | macOS/Linux install | Fallback |
-|---|---|---|---|---|
-| **Git for Windows (Git Bash)** | all | `winget install Git.Git` | `brew install git` | run the kit in WSL2, or in the devcontainer |
-| **Node.js 24** | all | `winget install OpenJS.NodeJS` | `nvm install 24` | use the devcontainer (`.devcontainer/`) |
-| **pnpm 10** | all | `corepack enable && corepack prepare pnpm@10 --activate` | `corepack enable && corepack prepare pnpm@10 --activate` | `npm i -g pnpm@10` |
-| `gh` | all | `winget install GitHub.cli` | `brew install gh` | already installed |
-| `act` | 06 | `choco install act` | `brew install act` | read the workflow; debug in CI instead |
-| `actionlint` | 06, 08 | `go install github.com/rhysd/actionlint/cmd/actionlint@latest` | `go install github.com/rhysd/actionlint/cmd/actionlint@latest` | `docker run --rm -v "$PWD:/repo" rhysd/actionlint:latest` |
-| `zizmor` | 06 | `pip install zizmor` | `pipx install zizmor` | `uvx zizmor` |
-| `gitleaks` | 11 | `choco install gitleaks` | `brew install gitleaks` | `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest` |
-| `osv-scanner` | 11 | `go install github.com/google/osv-scanner/cmd/osv-scanner@latest` | `go install github.com/google/osv-scanner/cmd/osv-scanner@latest` | `pnpm audit --audit-level=high` |
-| `semgrep` | 11 | `pip install semgrep` | `pipx install semgrep` | `docker run --rm -v "$PWD:/repo" semgrep/semgrep:latest` |
-| `lefthook` | 06 | `pnpm add -D lefthook` | `pnpm add -D lefthook` | git hooks via `core.hooksPath` |
-| `commitlint` | 05, 06 | `pnpm add -D @commitlint/cli @commitlint/config-conventional` | `pnpm add -D @commitlint/cli @commitlint/config-conventional` | none needed — CI enforces it |
+| Tool | What it does | Lab | Windows install | macOS/Linux install | Fallback |
+|---|---|---|---|---|---|
+| **Git for Windows (Git Bash)** | the shell every script in this kit runs under | all | `winget install Git.Git` | `brew install git` | run the kit in WSL2, or in the devcontainer |
+| **Node.js 24** | the runtime the substrate is built on | all | `winget install OpenJS.NodeJS` | `nvm install 24` | use the devcontainer (`.devcontainer/`) |
+| **pnpm 10** | the package manager, and the lockfile's author | all | `corepack enable && corepack prepare pnpm@10 --activate` | `corepack enable && corepack prepare pnpm@10 --activate` | `npm i -g pnpm@10` |
+| **jq** | extracts fields from the JSON `gh api` returns; every script depends on it | all | `winget install jqlang.jq` | `brew install jq` | use `gh --jq` instead of piping through jq |
+| `gh` | the GitHub CLI — every API call in the kit goes through it | all | `winget install GitHub.cli` | `brew install gh` | the `gh` preinstalled in Codespaces, or in the devcontainer |
+| `act` | runs a GitHub Actions workflow locally | 06 | `choco install act` | `brew install act` | read the workflow; debug in CI instead |
+| `actionlint` | lints workflow YAML | 06, 08 | `go install github.com/rhysd/actionlint/cmd/actionlint@latest` | `go install github.com/rhysd/actionlint/cmd/actionlint@latest` | `docker run --rm -v "$PWD:/repo" rhysd/actionlint:latest` |
+| `zizmor` | lints GitHub Actions workflows for security mistakes | 06 | `pip install zizmor` | `pipx install zizmor` | `uvx zizmor` |
+| `gitleaks` | scans the history for secrets | 11 | `choco install gitleaks` | `brew install gitleaks` | `docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest` |
+| `osv-scanner` | scans the dependency tree against the OSV database | 11 | `go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest` | `go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest` | `pnpm audit --audit-level=high` |
+| `semgrep` | runs the custom rules Lab 11 writes | 11 | `pip install semgrep` | `pipx install semgrep` | `docker run --rm -v "$PWD:/repo" semgrep/semgrep:latest` |
+| `lefthook` | runs the git hooks the way CI runs them | 06 | `pnpm add -D lefthook` | `pnpm add -D lefthook` | git hooks via `core.hooksPath` |
+| `commitlint` | enforces the conventional-commit rule | 05, 06 | `pnpm add -D @commitlint/cli @commitlint/config-conventional` | `pnpm add -D @commitlint/cli @commitlint/config-conventional` | none needed — CI enforces it |
+| `changesets` | versions and changelogs the release | 08 | `pnpm add -D @changesets/cli` | `pnpm add -D @changesets/cli` | tag releases by hand |
 
 Note in the doc, and state it before the table: **the shell is part of the
 toolchain.** Every `curriculum/scripts/*.sh` file and every lab's `verify.sh` is
@@ -5082,8 +5157,8 @@ bash curriculum/scripts/probe-capabilities.sh
 
 (The probe is `curriculum/setup.md` §7.)
 
-Paste the table into `curriculum/enterprise-mapping.md`, replacing the
-placeholder section, and note every row that disagrees with the §8 matrix.
+Paste the table into the `## Your environment's actual results` section of
+`curriculum/enterprise-mapping.md`, and note every row that disagrees with the §8 matrix.
 
 - [ ] **Step 7: Run Lab 00's verification**
 
