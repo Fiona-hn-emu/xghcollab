@@ -1932,9 +1932,11 @@ while IFS= read -r file; do
     continue
   fi
   lab_num="$(printf '%s' "$footer" | sed -n -E 's/^<!-- produced-by: Lab ([0-9]{2}) .*/\1/p' | head -n 1)"
-  # The labs directory does not exist until Phase 4; skip the existence check
-  # until then rather than failing the whole check on an empty tree.
-  if [ -d "$LABS_DIR" ]; then
+  # The lab DIRECTORIES do not exist until Phase 4; skip the existence check
+  # until then rather than failing the whole check on an empty tree. The test
+  # is on the numbered lab directories, not on curriculum/labs itself: that
+  # directory exists from Phase 3, because verify-all.sh lives in it.
+  if ls -d "${LABS_DIR}/"[0-9][0-9]-* >/dev/null 2>&1; then
     if ! ls -d "${LABS_DIR}/${lab_num}-"* >/dev/null 2>&1; then
       printf 'UNKNOWN LAB     %s (references Lab %s)\n' "${file#"${REPO_ROOT}/"}" "$lab_num"
       fail=$((fail + 1))
@@ -3248,6 +3250,18 @@ api_pages() {
   gh api --paginate --slurp "$1" 2>/dev/null
 }
 
+# jq_lines <jq arguments...> — jq with CRLF line endings removed.
+#
+# The jq binary for Windows writes its output with CRLF endings, because
+# stdout is in text mode there. A trailing \r that reaches a pull request
+# number ends up inside an API URL, the request then asks for a resource that
+# does not exist, and the section is reported as unreadable. Strip the CRs
+# before the output is parsed line by line. On a platform whose jq writes LF
+# this changes nothing.
+jq_lines() {
+  jq "$@" | tr -d '\r'
+}
+
 # fetch <name> <endpoint> <variable> <jq-filter> [jq arguments...]
 # Reads one section of the audit trail into <variable>. A read that fails is
 # counted and leaves the variable empty, so the failure is visible in the
@@ -3289,7 +3303,7 @@ fetch "merged pull requests" \
 
 # 2. The reviews of every merged pull request.
 reviews='[]'
-for pr in $(printf '%s' "$merged_prs" | jq -r '.[].number'); do
+for pr in $(printf '%s' "$merged_prs" | jq_lines -r '.[].number'); do
   pr_reviews='[]'
   if ! pr_reviews="$(api_pages "repos/${REPO_SLUG}/pulls/${pr}/reviews?per_page=100" \
     | jq '[.[][] | {state, reviewer: .user.login, submitted_at}]')"; then
@@ -3336,7 +3350,7 @@ if [ "$FORMAT" = "text" ]; then
   if [ "$(printf '%s' "$merged_prs" | jq 'length')" -eq 0 ]; then
     echo "(none in the last ${SINCE})"
   else
-    printf '%s' "$merged_prs" | jq -r '.[] | [.number, .title, .author, .merged_at, .merged_by] | @tsv' \
+    printf '%s' "$merged_prs" | jq_lines -r '.[] | [.number, .title, .author, .merged_at, .merged_by] | @tsv' \
       | while IFS=$'\t' read -r num title author merged merged_by; do
           printf '%-6s %-52s %-16s %-22s %s\n' "$num" "${title:0:52}" "$author" "$merged" "$merged_by"
         done
@@ -3347,7 +3361,7 @@ if [ "$FORMAT" = "text" ]; then
   if [ "$(printf '%s' "$reviews" | jq 'length')" -eq 0 ]; then
     echo "(none in the last ${SINCE})"
   else
-    printf '%s' "$reviews" | jq -r 'group_by(.pull_request)[] | "PR #\(.[0].pull_request): " + (map("\(.state) by \(.reviewer) at \(.submitted_at)") | join("; "))'
+    printf '%s' "$reviews" | jq_lines -r 'group_by(.pull_request)[] | "PR #\(.[0].pull_request): " + (map("\(.state) by \(.reviewer) at \(.submitted_at)") | join("; "))'
   fi
 
   echo
@@ -3355,7 +3369,7 @@ if [ "$FORMAT" = "text" ]; then
   if [ "$(printf '%s' "$commits" | jq 'length')" -eq 0 ]; then
     echo "(none in the last ${SINCE})"
   else
-    printf '%s' "$commits" | jq -r '.[] | [.sha, .date, .message] | @tsv' \
+    printf '%s' "$commits" | jq_lines -r '.[] | [.sha, .date, .message] | @tsv' \
       | while IFS=$'\t' read -r sha date msg; do
           printf '%-9s %-22s %s\n' "${sha:0:8}" "$date" "$msg"
         done
@@ -3366,7 +3380,7 @@ if [ "$FORMAT" = "text" ]; then
   if [ "$(printf '%s' "$deployments" | jq 'length')" -eq 0 ]; then
     echo "(none in the last ${SINCE})"
   else
-    printf '%s' "$deployments" | jq -r '.[] | [.environment, .created_at, .creator] | @tsv' \
+    printf '%s' "$deployments" | jq_lines -r '.[] | [.environment, .created_at, .creator] | @tsv' \
       | while IFS=$'\t' read -r env created creator; do
           printf '%-14s %-22s %s\n' "$env" "$created" "$creator"
         done
@@ -3377,7 +3391,7 @@ if [ "$FORMAT" = "text" ]; then
   if [ "$(printf '%s' "$workflow_runs" | jq 'length')" -eq 0 ]; then
     echo "(none in the last ${SINCE})"
   else
-    printf '%s' "$workflow_runs" | jq -r '.[] | [.name, (.conclusion // .status), .head_branch, .created_at] | @tsv' \
+    printf '%s' "$workflow_runs" | jq_lines -r '.[] | [.name, (.conclusion // .status), .head_branch, .created_at] | @tsv' \
       | while IFS=$'\t' read -r name concl branch created; do
           printf '%-16s %-12s %-22s %s\n' "$name" "$concl" "$branch" "$created"
         done
@@ -3388,7 +3402,7 @@ if [ "$FORMAT" = "text" ]; then
   if [ "$(printf '%s' "$rulesets" | jq 'length')" -eq 0 ]; then
     echo "(none)"
   else
-    printf '%s' "$rulesets" | jq -r '.[] | [.name, .target, .enforcement, .refs] | @tsv' \
+    printf '%s' "$rulesets" | jq_lines -r '.[] | [.name, .target, .enforcement, .refs] | @tsv' \
       | while IFS=$'\t' read -r name target enforce refs; do
           printf '%-24s %-8s %-10s %s\n' "$name" "$target" "$enforce" "$refs"
         done
@@ -3400,7 +3414,7 @@ if [ "$FORMAT" = "text" ]; then
   if [ "$(printf '%s' "$bypasses" | jq 'length')" -eq 0 ]; then
     echo "(none in the last ${SINCE})"
   else
-    printf '%s' "$bypasses" | jq -r '.[] | [.number, .title, .merged_at, .merged_by, (.approving_reviews | tostring)] | @tsv' \
+    printf '%s' "$bypasses" | jq_lines -r '.[] | [.number, .title, .merged_at, .merged_by, (.approving_reviews | tostring)] | @tsv' \
       | while IFS=$'\t' read -r num title merged merged_by approvals; do
           printf '%-6s %-52s %-22s %-16s %s approving review(s)\n' "$num" "${title:0:52}" "$merged" "$merged_by" "$approvals"
         done
@@ -3461,6 +3475,18 @@ LAB_RULESETS="main-protection hotfix-track"
 LAB_ENVIRONMENTS="staging production"
 LAB_MILESTONE="v1.4"
 PROJECT_TITLE_PREFIX="Northwind"
+
+# jq_lines <jq arguments...> — jq with CRLF line endings removed.
+#
+# The jq binary for Windows writes its output with CRLF endings, because
+# stdout is in text mode there. A trailing \r that reaches a branch name, a
+# label or a milestone number ends up inside an API URL, and the delete then
+# asks for a resource that does not exist. Strip the CRs before the output is
+# parsed line by line. On a platform whose jq writes LF this changes nothing.
+jq_lines() {
+  jq "$@" | tr -d '\r'
+}
+
 # The branch families the labs actually create.
 BRANCH_PATTERN='^(feat|fix|docs|chore|hotfix|lab)/'
 
@@ -3542,7 +3568,7 @@ if ! issues="$(gh api --paginate --slurp "repos/${REPO_SLUG}/issues?state=open&p
 fi
 issue_count="$(printf '%s' "$issues" | jq 'length')"
 if confirm "Close ${issue_count} issue(s) labelled ${LAB_PREFIX}*?"; then
-  for num in $(printf '%s' "$issues" | jq -r '.[]'); do
+  for num in $(printf '%s' "$issues" | jq_lines -r '.[]'); do
     if run gh api --method PATCH "repos/${REPO_SLUG}/issues/${num}" -f state=closed --silent; then
       CLOSED_ISSUES=$((CLOSED_ISSUES + 1))
       printf '  %s issue #%s\n' "$ISSUE_VERB" "$num"
@@ -3557,7 +3583,7 @@ fi
 
 # 2. Delete the lab branches.
 if ! branches="$(gh api --paginate --slurp "repos/${REPO_SLUG}/branches?per_page=100" 2>/dev/null \
-  | jq -r --arg pat "$BRANCH_PATTERN" '.[][] | .name | select(test($pat))')"; then
+  | jq_lines -r --arg pat "$BRANCH_PATTERN" '.[][] | .name | select(test($pat))')"; then
   fail_step "list the branches"
   branches=""
 fi
@@ -3579,7 +3605,7 @@ fi
 
 # 3. Delete the lab labels.
 if ! labels="$(gh api --paginate --slurp "repos/${REPO_SLUG}/labels?per_page=100" 2>/dev/null \
-  | jq -r --arg pfx "$LAB_PREFIX" '.[][] | .name | select(startswith($pfx))')"; then
+  | jq_lines -r --arg pfx "$LAB_PREFIX" '.[][] | .name | select(startswith($pfx))')"; then
   fail_step "list the labels"
   labels=""
 fi
@@ -3602,7 +3628,7 @@ fi
 # 4. Delete the lab milestone. Lab 02 creates it, so the reset has to take it
 #    down again.
 if ! milestones="$(gh api --paginate --slurp "repos/${REPO_SLUG}/milestones?state=all&per_page=100" 2>/dev/null \
-  | jq -r --arg title "$LAB_MILESTONE" '.[][] | select(.title == $title) | .number')"; then
+  | jq_lines -r --arg title "$LAB_MILESTONE" '.[][] | select(.title == $title) | .number')"; then
   fail_step "list the milestones"
   milestones=""
 fi
@@ -3625,7 +3651,7 @@ fi
 # 5. Delete the lab rulesets only. A ruleset you created by hand is not ours
 #    to remove.
 if ! rulesets="$(gh api --paginate --slurp "repos/${REPO_SLUG}/rulesets?per_page=100" 2>/dev/null \
-  | jq -r --argjson names "$ruleset_names" '.[][] | select(.name as $n | $names | index($n)) | "\(.id)\t\(.name)"')"; then
+  | jq_lines -r --argjson names "$ruleset_names" '.[][] | select(.name as $n | $names | index($n)) | "\(.id)\t\(.name)"')"; then
   fail_step "list the rulesets"
   rulesets=""
 fi
@@ -3648,7 +3674,7 @@ fi
 
 # 6. Delete the lab environments only.
 if ! environments="$(gh api --paginate --slurp "repos/${REPO_SLUG}/environments?per_page=100" 2>/dev/null \
-  | jq -r --argjson names "$environment_names" '.[] | .environments[] | select(.name as $n | $names | index($n)) | .name')"; then
+  | jq_lines -r --argjson names "$environment_names" '.[] | .environments[] | select(.name as $n | $names | index($n)) | .name')"; then
   fail_step "list the environments"
   environments=""
 fi
@@ -3672,7 +3698,7 @@ fi
 #    organization, so both are searched.
 for owner in "@me" "$OWNER"; do
   if ! projects="$(gh project list --owner "$owner" --format json 2>/dev/null \
-    | jq -r --arg pfx "$PROJECT_TITLE_PREFIX" '.projects[]? | select(.title | startswith($pfx)) | .number')"; then
+    | jq_lines -r --arg pfx "$PROJECT_TITLE_PREFIX" '.projects[]? | select(.title | startswith($pfx)) | .number')"; then
     printf '  warning: could not list the projects owned by %s\n' "$owner" >&2
     WARNINGS=$((WARNINGS + 1))
     continue
