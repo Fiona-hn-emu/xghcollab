@@ -1407,7 +1407,9 @@ describe('toCsv', () => {
   it('emits a header and one row per order line', () => {
     const csv = toCsv([order('c-1')]);
     expect(csv.split('\n')).toHaveLength(2);
-    expect(csv.split('\n')[0]).toBe('order_id,customer_id,region,placed_at,sku,quantity,unit_price_cents');
+    expect(csv.split('\n')[0]).toBe(
+      'order_id,customer_id,region,placed_at,sku,quantity,unit_price_cents',
+    );
     expect(csv).toContain('o-1,c-1,US-CA');
   });
 
