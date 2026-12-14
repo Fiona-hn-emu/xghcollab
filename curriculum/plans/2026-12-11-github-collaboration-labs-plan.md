@@ -189,7 +189,7 @@ This is the tool that produces `curriculum/enterprise-mapping.md`, and the tool 
 #
 # This is resolved ONCE per shell and then frozen: the kit always runs as you.
 # To act as the teammate for a single command, do NOT switch accounts — use
-#   GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve
+#   GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve --repo "$REPO_SLUG"
 # Export GITHUB_USER=<your-handle> before sourcing to skip the lookup.
 : "${GITHUB_USER:=$(gh api user --jq .login 2>/dev/null || true)}"
 if [ -z "${GITHUB_USER}" ]; then
@@ -608,7 +608,7 @@ want. To act as the teammate for a single command, do not switch accounts: pass
 the teammate's token instead.
 
 ```bash
-GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve
+GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve --repo "$REPO_SLUG"
 ```
 
 **Which environment is targeted.** `XGH_TIER` picks the organization and the
@@ -872,7 +872,7 @@ export default tseslint.config(
 );
 ```
 
-> `no-console: 'error'` is deliberate: Lab 11's Semgrep exercise needs a rule the native scanners do not cover, and this is the seed for it.
+> `no-console: 'error'` is deliberate: Lab 11's Semgrep exercise needs a rule the native scanners do not cover, and this is the seed for it. The seed is the console write in `src/application/exportReport.ts` — silenced with an eslint disable comment, which semgrep does not honour, so the scanner still finds it.
 
 - [ ] **Step 7: Write `.prettierrc.json`, `.prettierignore`, `.npmrc`, `commitlint.config.js`**
 
@@ -1339,7 +1339,6 @@ import type { Order } from '../domain/order.js';
 export interface OrderRepository {
   save(order: Order): void;
   findById(id: string): Order | undefined;
-  findByCustomer(customerId: string): Order[];
   all(): Order[];
 }
 ```
@@ -1358,10 +1357,6 @@ export class InMemoryOrderRepository implements OrderRepository {
 
   findById(id: string): Order | undefined {
     return this.orders.get(id);
-  }
-
-  findByCustomer(customerId: string): Order[] {
-    return [...this.orders.values()].filter((o) => o.customerId === customerId);
   }
 
   all(): Order[] {
@@ -1415,6 +1410,12 @@ import type { Order } from '../domain/order.js';
 const COLUMNS = 'order_id,customer_id,region,placed_at,sku,quantity,unit_price_cents';
 
 export function toCsv(orders: Order[]): string {
+  // Deliberate. A naive export announces itself on the console. ESLint's
+  // no-console rule is silenced with the disable comment below - and semgrep
+  // does not honour eslint disable comments, so the scanner still finds it.
+  // That is the lesson Lab 11 is built on.
+  // eslint-disable-next-line no-console
+  console.log(`exporting ${orders.length} order(s)`);
   const rows: string[] = [];
   for (const order of orders) {
     for (const line of order.lines) {
@@ -1436,6 +1437,11 @@ export function toCsv(orders: Order[]): string {
 ```
 
 > **This is the planted flaw.** No cell is quoted or escaped, and no cell is neutralised against spreadsheet formula injection. A `customerId` of `Acme, Inc.` corrupts the row; a `customerId` of `=cmd|'/c calc'!A1` executes when the file is opened in Excel or Google Sheets. Lab 11 closes this. Do not "fix it while you're in here" — a curriculum with nothing left to find teaches nothing.
+>
+> **And a second one, for Lab 11's scanner:** the export logs to the console.
+> ESLint's `no-console: 'error'` rule is silenced with a disable comment —
+> and semgrep does not honour eslint disable comments, so the scanner still
+> finds it. Do not remove the console write either.
 
 - [ ] **Step 5: Run the tests to verify they pass**
 
@@ -1446,7 +1452,13 @@ Expected: PASS — 6 suites, 18 tests, 0 failures.
 
 ```bash
 git add src/application src/infra
-git commit -m "feat: add placeOrder use case and CSV report export"
+git commit -m "feat: add placeOrder use case and CSV report export" \
+  -m "Two defects are planted here on purpose. toCsv does not quote or escape
+cells, so a customerId of 'Acme, Inc.' corrupts the row and one of
+'=cmd|...!A1' executes when the file is opened in a spreadsheet. And the
+export logs its header to the console, which the no-console rule silences
+with a disable comment - semgrep does not honour that comment, which is
+what Lab 11 finds. Do not fix either here: Lab 11 is where they close."
 ```
 
 ---
@@ -1463,10 +1475,10 @@ git commit -m "feat: add placeOrder use case and CSV report export"
 **Interfaces:**
 - Consumes: `Order` from `src/domain/order.ts`
 - Produces:
-  - `orderRepository.ts`: `interface OrderRepository { save(order: Order): void; findById(id: string): Order | undefined; findByCustomer(customerId: string): Order[]; all(): Order[] }`
+  - `orderRepository.ts`: `interface OrderRepository { save(order: Order): void; findById(id: string): Order | undefined; all(): Order[] }`
   - `inMemoryOrderRepository.ts`: `class InMemoryOrderRepository implements OrderRepository`
   - `logger.ts`: `type LogLevel = 'debug' | 'info' | 'warn' | 'error'`, `interface Logger { debug(m: string): void; info(m: string): void; warn(m: string): void; error(m: string): void }`, `function createLogger(min?: LogLevel, sink?: (line: string) => void): Logger`
-  - `config.ts`: `interface AppConfig { logLevel: LogLevel; taxDefaultRegion: string }`, `function loadConfig(env?: NodeJS.ProcessEnv): AppConfig`
+  - `config.ts`: `interface AppConfig { logLevel: LogLevel }`, `function loadConfig(env?: NodeJS.ProcessEnv): AppConfig` — it carries only what the application actually reads; an unread setting is a liability in a service whose job is to look plausible
   - `index.ts`: barrel re-exporting the public surface
 
 - [ ] **Step 1: Write the failing tests**
@@ -1502,14 +1514,11 @@ import { loadConfig } from './config.js';
 
 describe('loadConfig', () => {
   it('applies defaults when nothing is set', () => {
-    expect(loadConfig({})).toEqual({ logLevel: 'info', taxDefaultRegion: 'US-CA' });
+    expect(loadConfig({})).toEqual({ logLevel: 'info' });
   });
 
   it('reads overrides from the environment', () => {
-    expect(loadConfig({ LOG_LEVEL: 'debug', TAX_DEFAULT_REGION: 'GB' })).toEqual({
-      logLevel: 'debug',
-      taxDefaultRegion: 'GB',
-    });
+    expect(loadConfig({ LOG_LEVEL: 'debug' })).toEqual({ logLevel: 'debug' });
   });
 });
 ```
@@ -1561,7 +1570,6 @@ import type { LogLevel } from './logger.js';
 
 export interface AppConfig {
   logLevel: LogLevel;
-  taxDefaultRegion: string;
 }
 
 const LOG_LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error'];
@@ -1571,10 +1579,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const logLevel = LOG_LEVELS.includes(requested as LogLevel)
     ? (requested as LogLevel)
     : 'info';
-  return {
-    logLevel,
-    taxDefaultRegion: env.TAX_DEFAULT_REGION ?? 'US-CA',
-  };
+  return { logLevel };
 }
 ```
 
@@ -2224,7 +2229,7 @@ you want. To act as the teammate for a single command, pass the teammate's
 token instead of switching accounts:
 
 ```bash
-GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve
+GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve --repo "$REPO_SLUG"
 ```
 
 Check what you got:
@@ -3950,7 +3955,7 @@ The file opens with the title and the training banner:
 Scenario: *"The product manager files issue 'Export order report as CSV'. Pick it up."*
 
 Tasks:
-1. Open an issue **from the template** — `gh issue create --template feature_request.yml`
+1. Open an issue **from the template** — `gh issue create --repo "$REPO_SLUG" --template feature_request.yml`
    is not a thing; use the web UI, or
    `gh issue create --repo "$REPO_SLUG" --title ... --body ...` matching the
    template's fields. Every `gh` write names its target with
@@ -5316,7 +5321,7 @@ Tasks:
    observe it sitting in "waiting for approval", then **reject** it. This is the
    "no accidental release" lesson, experienced rather than described.
 6. Publish a **GitHub Release** with auto-generated notes:
-   `gh release create v0.1.0 --generate-notes --title "v0.1.0"`.
+   `gh release create v0.1.0 --generate-notes --title "v0.1.0" --repo "$REPO_SLUG"`.
 7. **Plant the flaw.** On a **scratch branch — not `main`** — add a hardcoded
    credential to the config fallback in `src/infra/config.ts`:
    ```bash
@@ -5516,9 +5521,9 @@ and strict where it must be strict.
    `hotfix/42-tax-rounding` is gone and there is nothing left to tag.
 
    `git switch hotfix/42-tax-rounding && gh release create v0.1.1 --target
-   hotfix/42-tax-rounding --generate-notes`."
+   hotfix/42-tax-rounding --generate-notes --repo "$REPO_SLUG"`."
 2. "To reconcile, open a PR from `main` into your sprint branch:
-   `gh pr create --base <sprint-branch> --head main`."
+   `gh pr create --repo "$REPO_SLUG" --base <sprint-branch> --head main`."
 3. "The bypass is set on the `main` ruleset, not on the hotfix branch. Get the
    ruleset id with `gh api repos/$REPO_SLUG/rulesets --jq '.[] | select(.name
    == \"main-protection\") | .id'`."
@@ -5843,7 +5848,7 @@ Tasks:
        languages: [typescript, javascript]
        paths:
          include:
-           - "src/**"
+           - "src/application/**"
        pattern: console.log(...)
    ```
    Run it, wire it into `ci.yml`, and watch it fail on a deliberate violation.
