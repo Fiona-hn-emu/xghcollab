@@ -1,3 +1,5 @@
+> 🧪 Training artifact — part of the xghcollab curriculum, not part of the orders-api product.
+
 # Design: `xghcollab` — GitHub Enterprise Collaboration Lab Curriculum
 
 - **Status:** Draft for user review
@@ -7,6 +9,41 @@
   documentation separation convention defined in §12, `docs/` holds artifacts *the project work
   produced*, and `curriculum/` holds artifacts *the training produced*. This spec is a training
   artifact.
+
+---
+
+## 0. Amendment — 2026-12-14: portability
+
+This spec was written on 2026-12-11 against one author's account and one machine. It has since been
+amended so the curriculum can be **forked**: the kit is published publicly, and every fork runs on a
+different machine, under a different GitHub account, in a different folder.
+
+The change is not cosmetic. **GitHub organization logins and usernames share a single global
+namespace.** The original design fixed them to `xghcollab-emu` (the emulated organization) and
+`nwind-alex` (the teammate simulator), which would have made the curriculum usable by exactly one
+person on earth — every later learner would fail at Lab 00 with a name-taken error, and their
+environment would not match the documentation.
+
+**What changed.** D2 and D3 now derive every name from the learner's own GitHub account, resolved at
+run time by `curriculum/scripts/env.sh`:
+
+| Name | Was | Now |
+|---|---|---|
+| the learner's account | a literal (`your-handle`) | `$GITHUB_USER`, detected from the active `gh` session |
+| the emulated organization | `xghcollab-emu` | `$ORG_LOGIN` = `${GITHUB_USER}-emu` |
+| the teammate simulator | `nwind-alex` | `$TEACHME` = `${GITHUB_USER}-mate` |
+| the rehearsal organization | `xghcollab-rehearsal` | `$REHEARSAL_ORG` = `${GITHUB_USER}-rehearsal` |
+
+The repository name (`xghcollab`) and the team slugs (`team-core`, `team-platform`, `team-web`) are
+unchanged — they are scoped to the organization, so they cannot collide across forks.
+
+**What did not change.** Every design decision below still stands: the two-account model, the Free
+organization, the repository transfer, the twelve labs, and the mapping of GitHub Enterprise
+capabilities to labs. Only the *names* became derived rather than fixed, and the plan's local-path
+assumptions were replaced with runtime discovery.
+
+The operational contract is `curriculum/PORTABILITY.md`; the implementation is
+`curriculum/plans/2026-12-11-github-collaboration-labs-plan.md`.
 
 ---
 
@@ -58,8 +95,8 @@ reproduction (InnerSource) — and covers the three pain points that discussion 
 | # | Decision | Rationale |
 |---|---|---|
 | D1 | **Two accounts**: the learner's personal account + one purpose-built teammate ("teammate simulator") account | GitHub forbids approving your own PR. Without a second identity, the code-review gate, "request changes", team-based CODEOWNERS enforcement, and multi-actor audit trail cannot be demonstrated truthfully. The learner explicitly asked to be taught how to provision it. |
-| D2 | **Free GitHub Organization** `xghcollab-emu` holding the lab repo + 3 sibling repos | An org needs no second account and no payment. It unlocks **teams**, **team permissions**, **org-wide rulesets**, **org-level Projects**, **org-level Discussions**, and **cross-repo PRs** — none of which exist in a personal-account repo. |
-| D3 | **Transfer the lab repo into the org** (`lemonheadhs/xghcollab` → `xghcollab-emu/xghcollab`) | Unlocks three capabilities that are **impossible** in a personal-account repo on the Free plan: branch push restrictions, ruleset **bypass lists**, and team-based CODEOWNERS (`@xghcollab-emu/team-core`). It also makes teammate membership a *team* membership rather than a personal invite. GitHub permanently redirects the old URL; `git remote set-url` updates the clone. Reversible by transferring back. |
+| D2 | **Free GitHub Organization** holding the lab repo + 3 sibling repos, its login derived from the learner's account (`${GITHUB_USER}-emu`) | An org needs no second account and no payment. It unlocks **teams**, **team permissions**, **org-wide rulesets**, **org-level Projects**, **org-level Discussions**, and **cross-repo PRs** — none of which exist in a personal-account repo. The login is derived rather than fixed because organization logins are a global namespace (see §0). |
+| D3 | **Transfer the lab repo into the org** (`$GITHUB_USER/xghcollab` → `$ORG_LOGIN/xghcollab`) | Unlocks three capabilities that are **impossible** in a personal-account repo on the Free plan: branch push restrictions, ruleset **bypass lists**, and team-based CODEOWNERS (`@$ORG_LOGIN/team-core`). It also makes teammate membership a *team* membership rather than a personal invite. GitHub permanently redirects the old URL; `git remote set-url` updates the clone. Reversible by transferring back. |
 | D4 | **Substrate: TypeScript / Node 24 + pnpm** | Fastest local and CI feedback loop (≈3s local, ≈40s CI), and the richest **free-tier** toolchain: ESLint, Prettier, Vitest, CodeQL (JS/TS), Semgrep, osv-scanner, Dependabot. The npm supply-chain surface is ideal material for the security lab. |
 | D5 | **Curriculum delivered in-repo** under `curriculum/` | Keeps lesson and exercise-subject in one place; the repo teaches what it contains. |
 | D6 | **12 labs, ~60 minutes each (≈10h)** | Matches the depth option the learner selected. Numbered 01–12, with `00-setup` as a prerequisite onboarding unit. |
@@ -72,17 +109,17 @@ reproduction (InnerSource) — and covers the three pain points that discussion 
 
 ```
         GitHub account 1                    GitHub account 2
-        lemonheadhs  (learner)             nwind-alex  (teammate simulator)
+        $GITHUB_USER  (learner)            $TEACHME  (teammate simulator)
         personal · admin                    personal · member
                  │                                   │
                  └──────────┬────────────────────────┘
                             ▼
                  ┌──────────────────────┐
-                 │  ORG: xghcollab-emu  │   Free org · teams · org rulesets
+                 │  ORG: $ORG_LOGIN      │   Free org · teams · org rulesets
                  │                      │
-                 │  team-core           │  members: lemonheadhs, nwind-alex
-                 │  team-platform       │  members: lemonheadhs
-                 │  team-web            │  members: nwind-alex
+                 │  team-core           │  members: $GITHUB_USER, $TEACHME
+                 │  team-platform       │  members: $GITHUB_USER
+                 │  team-web            │  members: $TEACHME
                  │                      │
                  │  xghcollab     ◄─────┼── the lab repo (transferred in)
                  │  platform-api        │   Lab 10 source-of-truth for shared code
@@ -90,6 +127,10 @@ reproduction (InnerSource) — and covers the three pain points that discussion 
                  │  web-app             │   Lab 10 consumer
                  └──────────────────────┘
 ```
+
+Every name above is **derived from your own GitHub account** at run time
+(`curriculum/scripts/env.sh`), so a fork of this curriculum provisions its own organization instead
+of colliding with anyone else's. See §0.
 
 Team membership is deliberately **asymmetric** so Lab 00's least-privilege drill and Lab 12's
 offboarding drill have something real to operate on.
@@ -101,7 +142,7 @@ the lab repo belongs to an organization rather than to a personal account:
    repos owned by a *GitHub Free organization*; a personal-account repo on Free cannot do it.
 2. **Ruleset bypass lists** — "actors may only be added to bypass lists when the repository
    belongs to an organization."
-3. **Teams as CODEOWNERS targets** — `@xghcollab-emu/team-core` resolves only if the team exists
+3. **Teams as CODEOWNERS targets** — `@$ORG_LOGIN/team-core` resolves only if the team exists
    in the org that owns the repo.
 
 So the transfer in Lab 00 is not cosmetic. It is what makes Labs 05, 07, 09 and 12 real rather
@@ -113,9 +154,9 @@ active one.
 ```bash
 gh auth login                                  # account 1
 gh auth login                                  # account 2 (second terminal)
-gh auth switch --user nwind-alex               # act as the teammate
-gh auth switch --user lemonheadhs
-GH_TOKEN="$(gh auth token --user nwind-alex)" gh pr review 42 --request-changes --body "..."
+gh auth switch --user "$TEACHME"               # act as the teammate
+gh auth switch --user "$GITHUB_USER"
+GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review 42 --request-changes --body "..."
 ```
 
 This `GH_TOKEN="$(gh auth token --user <account>)"` pattern is exactly how a real **service-account
@@ -236,7 +277,8 @@ the learner wants to redo the lab.
 handed you a repo and a wiki page nobody updated. Get access to the right things, no more, no less.
 
 **Tasks.**
-1. Read `curriculum/setup.md` and follow it: create the org `xghcollab-emu`; create teams
+1. Read `curriculum/setup.md` and follow it: create the org `$ORG_LOGIN` (derived from your own
+   account); create teams
    `team-core`, `team-platform`, `team-web`; create the 3 sibling repos; invite the teammate
    account to the org and to `team-core`; transfer `xghcollab` into the org; `git remote set-url`.
 2. **Provision the teammate account** (see §9): second email, display name
@@ -263,7 +305,7 @@ Your manual `gh api` calls are the stand-in.
 **Tasks.**
 1. From `.github/ISSUE_TEMPLATE/feature_request.yml`, open an issue as the PM. Fill it properly;
    note how the template's fields differ from a blank issue.
-2. Label it (`feature`), assign it to yourself, comment with your implementation plan.
+2. Label it (`enhancement`), assign it to yourself, comment with your implementation plan.
 3. `git switch -c feat/42-export-report` off `main`. Commit with a **conventional commit**
    message. This will be enforced twice before you are done: locally by `commitlint` in CI from
    Lab 06, and by the *platform itself* from Lab 05, via a commit-message ruleset that rejects
@@ -325,8 +367,11 @@ asking anyone.
 3. Create two iterations; move items between them; set the second iteration's dates to a sprint.
 4. Build a **view** filtered to "Iteration = Sprint 1 AND Status ≠ Done"; sort by Estimate.
 5. **Automate the status transition**: make the board's `Status` field update automatically when a
-   linked PR is merged (or implement it as a workflow the learner triggers). Observe what the
-   board does when you merge the PR from Lab 01.
+   linked item closes (or implement it as a workflow the learner triggers). GitHub turns two
+   built-in workflows on when a board is created — **Item closed** and **Pull request merged** —
+   and both set `Status` to `Done`; the learner watches one fire rather than dragging the card.
+   (This replaced an earlier instruction to "observe what the board does when you merge the PR from
+   Lab 01": Lab 01's PR is merged in Lab 01, so there is no merge left to observe.)
 6. Save the board's URL. Note it is per-project, not per-repo.
 
 **What this solves.** *Visibility.* "Who's doing what, by when" without asking in standup — and
@@ -346,7 +391,7 @@ in the org — the actual answer to "our four teams each have their own board".
 **Tasks.**
 1. **You are the author.** Push a follow-up commit to `feat/42-export-report` that introduces the
    tax-rounding bug.
-2. **You are the reviewer.** Switch to the teammate account (`gh auth switch --user nwind-alex`).
+2. **You are the reviewer.** Switch to the teammate account (`gh auth switch --user $TEACHME`).
    Read the diff (`gh pr diff`, `gh pr view`). Leave an **inline review comment on the exact line**
    (`gh pr comment --file ... --line N` or the web UI). Submit a review:
    `gh pr review 42 --request-changes --body "..."`.
@@ -357,7 +402,10 @@ in the org — the actual answer to "our four teams each have their own board".
 5. **Learn the rule.** Try `gh pr review 42 --approve` as the author — GitHub rejects it. Read the
    error. Explain in one sentence why the platform enforces this and what that implies for a team
    of one.
-6. **Learn the escape hatch.** As repo admin, `gh pr merge 42 --admin`. Note the bypass entry that
+6. **Learn the escape hatch.** As repo admin, `gh pr merge 42 --admin` — under
+   classic branch protection this works and is recorded; under a ruleset (Lab
+   05) it is refused, and only an actor listed in `bypass_actors` may merge.
+   Note the bypass entry that
    appears in the audit trail. You will hunt for it in Lab 12.
 
 **What this solves.** *Enforceability.* Review becomes a gate with a state machine, not a favor
@@ -379,12 +427,15 @@ that impossible.
 1. Write `.github/rulesets/main.json` — a **ruleset as code**: require a pull request, require
    approvals, require status checks, block force-push, delete the branch on merge. Version it in
    git: the policy is reviewable like any other artifact.
-2. Apply it with `gh api repos/xghcollab-emu/xghcollab/rulesets`.
+2. Apply it with `gh api repos/$REPO_SLUG/rulesets`.
 3. **Test each wall**:
    - `git push origin main` → rejected. Read the error; note the bypass hint.
    - `git push --force origin main` → rejected.
    - Delete a merged branch → rejected.
-   - `gh pr merge --admin` → allowed. Note that admin bypass is *possible* and *recorded*.
+   - `gh pr merge --admin` → **rejected.** Rulesets apply to administrators too;
+     the only exemption is an explicit `bypass_actors` entry. Classic branch
+     protection has an "include administrators" toggle, and there `--admin` *is*
+     allowed — and recorded.
 4. **Restrict who can push.** Enable "restrict who can push to matching branches" so only
    `team-platform` may push to `main`. Then try to push as the teammate (who is in `team-core`
    only) → rejected. **Notice why this works at all:** push restrictions are available in public
@@ -457,12 +508,14 @@ required workflows in rulesets. GHE also runs on GHES with self-hosted runners i
 from the core team looking at it.
 
 **Tasks.**
-1. Write `.github/CODEOWNERS`:
+1. Write `.github/CODEOWNERS`. A team handle must name your organization literally — a file
+   committed to git cannot read a shell variable — so substitute `{{ORG_LOGIN}}` with your
+   organization's login (`$ORG_LOGIN` from `curriculum/scripts/env.sh`):
    ```
-   *                               @xghcollab-emu/team-platform
-   /src/domain/                   @xghcollab-emu/team-core
-   /docs/runbooks/                @xghcollab-emu/team-platform
-   /curriculum/                   @xghcollab-emu/team-web
+   *                               @{{ORG_LOGIN}}/team-platform
+   /src/domain/                   @{{ORG_LOGIN}}/team-core
+   /docs/runbooks/                @{{ORG_LOGIN}}/team-platform
+   /curriculum/                   @{{ORG_LOGIN}}/team-web
    ```
    Note the ordering rule (last match wins) — deliberately include a rule that is overridden by a
    later one, and prove which one applies.
@@ -580,7 +633,7 @@ is forbidden. You are not on that team. What now?
    consuming repo's issue. This is the InnerSource courtesy norm: propose, then contribute.
 3. **Open a cross-repo PR**: branch in `platform-api` → target `main` in `web-app`. Both repos are
    in the same org and you have push access to both, so GitHub allows it. Use `gh pr create
-   --repo xghcollab-emu/web-app --head xghcollab-emu:feat/42-export-report`.
+   --repo $REPO_WEB_APP --head $ORG:feat/42-export-report`.
 4. Get the `team-core` reviewer to approve.
 5. **Publish for real consumption.** Rather than copy-paste, publish the shared code: a GitHub
    **Package** (npm registry via GitHub Packages) or a git submodule / pnpm workspace. Prove the
@@ -745,8 +798,9 @@ account can describe them but not perform them.
 ### Rules for the simulator account
 
 - Use an email address you control. Plus-addressing (`you+teammate@yourdomain.com`) works.
-- Pick a handle that cannot be mistaken for a real person, e.g. `nwind-alex`.
-  **Do not impersonate anyone.**
+- Pick a handle that cannot be mistaken for a real person. The default is derived from your own
+  handle (`${GITHUB_USER}-mate`), so it cannot collide with anyone else's. **Do not impersonate
+  anyone.**
 - Set the display name to `Alex (teammate simulator)` so the purpose is self-documenting in
   every screenshot, comment, and review.
 - Enable 2FA.
@@ -761,7 +815,7 @@ account can describe them but not perform them.
 ```bash
 # 1. Create the account at https://github.com/signup
 #    - email: <your-email>+teammate@<your-domain>
-#    - username: nwind-alex
+#    - username: $TEACHME
 #    - display name: Alex (teammate simulator)
 #    - enable 2FA
 
@@ -772,34 +826,38 @@ account can describe them but not perform them.
 gh auth login                      # account 1
 gh auth login                      # account 2, from a second terminal
 gh auth status
-gh auth switch --user nwind-alex
-gh auth switch --user lemonheadhs
+gh auth switch --user "$TEACHME"
+gh auth switch --user "$GITHUB_USER"
 
 # 4. Use a specific account for a single command
-GH_TOKEN="$(gh auth token --user nwind-alex)" gh pr review 42 --approve
+GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review 42 --approve
 
 # 5. Make the teammate a member of the org and of team-core
-gh api --method PUT orgs/xghcollab-emu/members/nwind-alex --jq '.state'
-gh api --method PUT orgs/xghcollab-emu/teams/team-core/memberships/nwind-alex
+gh api --method PUT "orgs/${ORG_LOGIN}/memberships/${TEACHME}" --jq '.state'
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/memberships/${TEACHME}"
 ```
 
 ### Org provisioning
 
 ```bash
-gh api --method POST orgs -f login=xghcollab-emu -f profile_name='xghcollab-emu'
+# Organization creation is NOT available on github.com: there is no POST /orgs in
+# the REST API. It is a browser flow - https://github.com/organizations/new
+# with the login ${ORG_LOGIN}. (On GHES, POST /admin/organizations exists but is
+# restricted to site administrators.)
 # teams
-gh api --method POST orgs/xghcollab-emu/teams -f name=team-core   -f description='Core money logic'
-gh api --method POST orgs/xghcollab-emu/teams -f name=team-platform -f description='Platform / APIs'
-gh api --method POST orgs/xghcollab-emu/teams -f name=team-web      -f description='Web clients'
+gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-core   -f description='Core money logic'
+gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-platform -f description='Platform / APIs'
+gh api --method POST "orgs/${ORG_LOGIN}/teams" -f name=team-web      -f description='Web clients'
 # repos
-gh repo create xghcollab-emu/platform-api --public
-gh repo create xghcollab-emu/shared-lib    --public
-gh repo create xghcollab-emu/web-app       --public
-# grant each team access
-gh api --method PUT orgs/xghcollab-emu/teams/team-core/pulls/xghcollab-emu/xghcollab -f permission=push
-# transfer the lab repo in
-gh api --method POST repos/lemonheadhs/xghcollab/transfer -f new_owner=xghcollab-emu
-git remote set-url origin https://github.com/xghcollab-emu/xghcollab.git
+gh repo create "${ORG_LOGIN}/platform-api" --public
+gh repo create "${ORG_LOGIN}/shared-lib"    --public
+gh repo create "${ORG_LOGIN}/web-app"       --public
+# transfer the lab repo in FIRST - the team grant below requires a repository
+# the organization already owns, or it returns 422
+gh api --method POST "repos/${GITHUB_USER}/xghcollab/transfer" -f "new_owner=${ORG_LOGIN}"
+# grant each team access (route is /teams/{slug}/repos/{owner}/{repo})
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/repos/${REPO_SLUG}" -f permission=push
+git remote set-url origin "https://github.com/${REPO_SLUG}.git"
 ```
 
 ### Risk register for this step
@@ -808,7 +866,7 @@ git remote set-url origin https://github.com/xghcollab-emu/xghcollab.git
 |---|---|
 | Account creation hits a captcha / email verification | Expected; use the plus-addressed email and complete verification |
 | GitHub flags a second account as abuse | Mitigation is the labelling and the fact that it is used for training. If blocked, the fallback is Lab 04's `--admin`-bypass path, with the fidelity gap documented. |
-| Team/repo API names differ from what the API returns | `gh api orgs/xghcollab-emu/teams` to discover actual slugs first |
+| Team/repo API names differ from what the API returns | `gh api orgs/$ORG_LOGIN/teams` to discover actual slugs first |
 | Transfer changes the local remote | `git remote set-url` immediately after; the old URL redirects permanently |
 
 ---
@@ -833,8 +891,9 @@ plus the per-platform variants. Summary:
 | `commitlint` | Enforce conventional commits | `pnpm add -D @commitlint/cli @commitlint/config-conventional` |
 | `changesets` | Version + changelog automation | `pnpm add -D @changesets/cli` |
 
-> `go install` puts binaries in `$(go env GOPATH)/bin` — on this machine that is
-> `C:\Users\Administrator.DESKTOP-FD22H2J\go\bin`, which must be on `PATH`.
+> `go install` puts binaries in `$(go env GOPATH)/bin` — `%USERPROFILE%\go\bin` on
+> Windows, `$HOME/go/bin` on macOS and Linux. It must be on `PATH`. Never
+> hard-code the path: it depends on the account, not on the repository.
 
 ### Good-to-have suggestions (the "add more tool chains" ask)
 
@@ -878,7 +937,7 @@ Each `labs/NN-*/verify.sh` asserts **GitHub-side state** via `gh api`. Examples 
 
 - Lab 00: the org exists; the 3 teams exist; the teammate is a member of `team-core`; the lab repo
   lives in the org; `gh auth status` lists both accounts.
-- Lab 05: a ruleset exists on the repo; it targets `refs/heads/main`; it has a `required_pull_request`
+- Lab 05: a ruleset exists on the repo; it targets `refs/heads/main`; it has a `pull_request`
   rule; it has a `required_status_checks` rule.
 - Lab 07: `CODEOWNERS` exists and parses; a PR touching `/src/domain/` requested the expected
   reviewers.
@@ -934,6 +993,9 @@ is the training?" — and it doubles as provenance practice, which enterprises g
   Corepack. `pnpm-lock.yaml` is committed and CI runs `--frozen-lockfile`.
 - **`act` on Windows** needs Docker Desktop and has path-mapping caveats; the labs use it for
   debugging, never as the only path.
+- **Ruleset rule types.** The rulesets API's pull-request rule is `pull_request`. There is no
+  `required_pull_request` type — an earlier draft of this spec used that name, and it was
+  corrected on 2026-12-14. The plan was right about this all along.
 - **CI minutes** are unlimited on a public repo, so labs can be re-run freely.
 - **Windows Defender / long paths** — keep the repo path short; the current path is fine.
 
