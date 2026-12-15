@@ -71,6 +71,26 @@ trust in CI._
   `--to` the new one — not the whole branch, or the first commit in the
   repository's history fails it forever.
 
+  On a pull request, the range is the pull request's own commits, and the
+  base of that range is the **merge base** with the base branch:
+
+  ```yaml
+  - name: Lint the commit messages
+    if: github.event_name != 'push'
+    run: >
+      pnpm exec commitlint
+      --from "$(git merge-base origin/main HEAD)"
+      --to "${{ github.event.pull_request.head.sha }}"
+      --verbose
+  ```
+
+  > **Do not use `github.event.pull_request.base.sha` for the range.** It is
+  > the base commit recorded when the pull request was last synchronized,
+  > and it does not follow the base branch. A pull request whose base branch
+  > has moved on since then is linted over a range that includes commits
+  > nobody touched — and one old commit with a long header fails the build
+  > for a change that did not cause it.
+
 Give the jobs stable names — the merge gate refers to them by name.
 
 ### 2. Break it on purpose

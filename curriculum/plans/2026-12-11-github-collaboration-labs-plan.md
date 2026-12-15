@@ -5413,7 +5413,13 @@ Tasks:
    - a **commitlint** step — Lab 01 tells the learner the message "will be
      enforced twice … by commitlint in CI from Lab 06", so CI has to run it.
      Check the commits in the **push's range** — `--from` the previous commit,
-     `--to` the new one — not the whole branch.
+     `--to` the new one — not the whole branch. On a pull request the range
+     is the pull request's own commits, and the base of that range is the
+     **merge base** with the base branch —
+     `--from "$(git merge-base origin/main HEAD)"`. `github.event.pull_request.base.sha` is not it: it
+     is the base commit recorded when the pull request was last synchronized,
+     it does not follow the base branch, and a range that reaches further
+     back lints commits nobody touched.
    Give the jobs stable names — the merge gate refers to them by name.
 2. **Break it on purpose.** Add a failing test, and a flaky test (one that
    depends on `Math.random()` or on timing). Open a PR. Watch the checks go red.
