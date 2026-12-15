@@ -1921,6 +1921,33 @@ LABS_DIR="${REPO_ROOT}/curriculum/labs"
 fail=0
 checked=0
 
+# The gate must fail closed. A missing or emptied docs/ directory would
+# otherwise report "0 problem(s)" and exit 0 — a governance check that
+# inspected nothing is not a passing check. --min-files sets the floor for
+# how many documents must exist for the run to count as a real check.
+MIN_FILES=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --min-files)
+      [ $# -ge 2 ] || { echo "--min-files needs a number" >&2; exit 2; }
+      MIN_FILES="$2"; shift 2 ;;
+    --min-files=*) MIN_FILES="${1#*=}"; shift ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+case "$MIN_FILES" in
+  ''|*[!0-9]*)
+    printf 'NO DOCUMENTS CHECKED  --min-files must be a positive integer, got %s\n' "$MIN_FILES" >&2
+    exit 2 ;;
+esac
+[ "$MIN_FILES" -ge 1 ] || { echo "--min-files must be at least 1" >&2; exit 2; }
+
+if [ ! -d "$DOCS_DIR" ]; then
+  printf 'NO DOCUMENTS CHECKED  %s does not exist\n' "$DOCS_DIR" >&2
+  exit 1
+fi
+
 while IFS= read -r file; do
   checked=$((checked + 1))
   # -m1 takes the FIRST matching footer only. A document may also show the
@@ -1944,6 +1971,14 @@ while IFS= read -r file; do
     fi
   fi
 done < <(find "$DOCS_DIR" -type f -name '*.md' | sort)
+
+# Fail closed. Zero documents checked is not a passing governance check, and a
+# floor above one stops the gate from being satisfied by emptying docs/.
+if [ "$checked" -lt "$MIN_FILES" ]; then
+  printf 'NO DOCUMENTS CHECKED  %s holds %d .md file(s); at least %d required\n' \
+    "$DOCS_DIR" "$checked" "$MIN_FILES" >&2
+  exit 1
+fi
 
 printf '\nchecked %d file(s), %d problem(s)\n' "$checked" "$fail"
 [[ $fail -eq 0 ]]
@@ -3458,7 +3493,11 @@ fi
 #          milestone, the lab project, the lab rulesets (main-protection and
 #          hotfix-track) and the lab environments (staging and production).
 # Does NOT touch: git history, releases, packages, the organization itself, and
-#          any ruleset or environment you created by hand.
+#          any ruleset, environment, label or milestone whose name is not one of
+#          the names above. An environment called "staging" that you created by
+#          hand IS deleted: the lab's objects are identified by name, because
+#          GitHub offers no other marker for them. The confirmation prompt names
+#          every environment before anything is deleted.
 #
 # Every destructive group asks for confirmation first. --yes answers yes to all
 # of them, which is what a scripted reset needs. The script exits non-zero if a
@@ -3680,6 +3719,15 @@ if ! environments="$(gh api --paginate --slurp "repos/${REPO_SLUG}/environments?
 fi
 environment_count="$(printf '%s\n' "$environments" | grep -c . 2>/dev/null)"
 environment_count="${environment_count:-0}"
+if [ "$environment_count" -gt 0 ]; then
+  # Name them before deleting them. The script finds the lab's environments by
+  # name, so a "staging" you created by hand is caught by the same match.
+  # Deleting an environment also destroys its protection rules, its deployment
+  # branch policy and its environment secrets, so say so out loud.
+  printf '  environments to delete: %s\n' "$(printf '%s' "$environments" | tr '\n' ' ')"
+  printf '  deleting an environment also deletes its protection rules, its\n'
+  printf '  deployment branch policy and its environment secrets\n'
+fi
 if confirm "Delete ${environment_count} lab environment(s)?"; then
   for env in $environments; do
     if run gh api --method DELETE "repos/${REPO_SLUG}/environments/${env}" --silent; then
@@ -6234,12 +6282,56 @@ else
   bad "a Dependabot pull request was merged" "one merged PR" "(none found)"
 fi
 
-# 6. The CSV flaw is fixed on main
+# 6. The CSV flaw is fixed on main, and a test covers it.
+#
+# Four separate checks, because the lab's success criteria name four things:
+# the helper exists, the code calls it, it neutralises every character that
+# makes a spreadsheet treat a cell as a formula, and a test covers the fix.
+# Grepping for the word "csvCell" alone passed on a file that declared the
+# helper, never called it, and neutralised nothing.
 export_content="$(api "repos/${REPO_SLUG}/contents/src/application/exportReport.ts?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
-if printf '%s' "$export_content" | grep -q "csvCell"; then
-  ok "the CSV export quotes and neutralises cells"
+
+if printf '%s' "$export_content" | grep -qE "csvCell"; then
+  ok "the CSV export defines a csvCell helper"
 else
-  bad "the CSV export quotes and neutralises cells" "a csvCell helper" "(not found on main)"
+  bad "the CSV export defines a csvCell helper" "a csvCell helper" "(not found on main)"
+fi
+
+# Declared is not the same as used.
+csvcell_refs="$(printf '%s' "$export_content" | grep -oE "csvCell" | grep -c . || true)"
+if [ "${csvcell_refs:-0}" -ge 2 ]; then
+  ok "the CSV export calls csvCell"
+else
+  bad "the CSV export calls csvCell" "a call site as well as the declaration" "(found ${csvcell_refs:-0} reference(s))"
+fi
+
+# The helper must guard every character that makes a spreadsheet treat a cell
+# as a formula: =, +, - and @. The lab offers one implementation; another is
+# fine as long as the character classes cover all four.
+guard_eq=0; guard_plus=0; guard_dash=0; guard_at=0
+while IFS= read -r cls; do
+  [ -z "$cls" ] && continue
+  case "$cls" in *'='*) guard_eq=1 ;; esac
+  case "$cls" in *'+'*) guard_plus=1 ;; esac
+  case "$cls" in *'-'*) guard_dash=1 ;; esac
+  case "$cls" in *'@'*) guard_at=1 ;; esac
+done <<EOF
+$(printf '%s' "$export_content" | grep -oE '\[[^]]+\]' || true)
+EOF
+if [ "$guard_eq" -eq 1 ] && [ "$guard_plus" -eq 1 ] && [ "$guard_dash" -eq 1 ] && [ "$guard_at" -eq 1 ]; then
+  ok "the CSV export neutralises =, +, - and @"
+else
+  bad "the CSV export neutralises =, +, - and @" "character classes covering =, +, - and @" "(none found on main)"
+fi
+
+# "A fix without a test is half a fix" - the lab says it, so check it. The
+# seeded test file holds two cases; the instructed case makes three.
+test_content="$(api "repos/${REPO_SLUG}/contents/src/application/exportReport.test.ts?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
+it_count="$(printf '%s' "$test_content" | grep -oE "\b(it|test)\(" | grep -c . || true)"
+if [ "${it_count:-0}" -ge 3 ] && printf '%s' "$test_content" | grep -qE "csvCell|=cmd|Acme, Inc"; then
+  ok "a test covers the CSV-injection fix"
+else
+  bad "a test covers the CSV-injection fix" "a third case in exportReport.test.ts, using csvCell or the =cmd payload" "(found ${it_count:-0} case(s))"
 fi
 
 # 7. The incident runbook exists
