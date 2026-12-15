@@ -5350,12 +5350,18 @@ Also: there's a test that fails only sometimes, and it has been eroding trust in
 
 Tasks:
 1. Extend `.github/workflows/ci.yml` into the full pipeline:
-   - a **matrix** over Node 24 and Node 22 — but with a **static job name**.
+   - a **matrix** over the Node versions the substrate supports — but with a
+     **static job name**.
      GitHub reports a matrix job's check as `<job> (<values>)`, so a matrix leg
      named `verify` reports `verify (24)`, and the ruleset's required context
      `verify` then matches nothing: the pull request sits at "Expected —
      Waiting for status to be reported" forever. Give the job a static
      `name: verify` and let the matrix vary underneath it.
+     **The versions have to be ones the project supports.** `package.json` says
+     `engines.node: ">= 24"` and `.npmrc` sets `engine-strict=true`, so a leg
+     on an older Node fails `pnpm install` before a single step runs. That is
+     the engine check doing its job, not a CI problem — matrix over the
+     versions the package declares, not over the versions you remember.
    - **coverage** with the thresholds from `vitest.config.ts`
    - `pnpm audit --audit-level=high`, tolerating the one advisory the seed
      plants on purpose (GHSA-xvch-5gv4-984h / CVE-2021-44906,
@@ -5366,10 +5372,24 @@ Tasks:
      it in the diff, rather than a flag buried in this workflow. Every other
      advisory still fails the gate: add a second CVE to that list and the
      gate goes red again.
-   - a secret scan step (`gitleaks` or `trufflesecurity/trufflehog`)
+   - a secret scan step. **Run the gitleaks CLI, not the gitleaks _action_.**
+     The action (`gitleaks/gitleaks-action`) now asks for a paid licence key
+     on any organisation-owned repository and fails with
+     `missing gitleaks license. License key is required.` The CLI itself is
+     free, so run it as a pinned container instead:
+     ```yaml
+     - name: Secret scan
+       uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1
+       with:
+         args: dir --no-banner --redact --exit-code 1 .
+     ```
+     Put it **before** `pnpm install`: the scan reads the working tree, and
+     after an install that tree holds `node_modules`.
    - a **job summary** step using `GITHUB_STEP_SUMMARY`
    - a **commitlint** step — Lab 01 tells the learner the message "will be
-     enforced twice … by commitlint in CI from Lab 06", so CI has to run it
+     enforced twice … by commitlint in CI from Lab 06", so CI has to run it.
+     Check the commits in the **push's range** — `--from` the previous commit,
+     `--to` the new one — not the whole branch.
    Give the jobs stable names — the merge gate refers to them by name.
 2. **Break it on purpose.** Add a failing test, and a flaky test (one that
    depends on `Math.random()` or on timing). Open a PR. Watch the checks go red.
@@ -7392,9 +7412,15 @@ learner's repository, push it to the rehearsal repository, and re-run the lab.
 git push rehearsal HEAD:lab/00-kit-update
 # then, in the rehearsal clone:
 git fetch origin lab/00-kit-update
-git merge --no-edit origin/lab/00-kit-update -m "merge: kit update"
+git merge origin/lab/00-kit-update -m "chore: merge the kit update"
 git push origin main
 ```
+
+> **Why the merge message matters.** The merge lands on the rehearsal's
+> `main`, and the commitlint step in CI checks every commit in the push's
+> range. A message like `merge: kit update` is not a conventional commit —
+> `merge` is not one of the seven allowed types — so the build goes red on
+> a commit nobody looked at. Give the merge a conventional message.
 
 > **Why not `git push rehearsal HEAD:main` here.** It works until the first
 > lab merges a pull request. Every lab ends in a merged PR, so from Lab 01
