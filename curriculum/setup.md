@@ -279,9 +279,12 @@ gh api --method PUT "orgs/${ORG_LOGIN}/memberships/${TEACHME}" --jq .state
 
 Expected: `pending`.
 
-> The endpoint is `/memberships/`, not `/members/`. `/members/` is a read-only
-> list, and reading `.state` from it returns nothing at all — worth knowing,
-> because the two paths sit one word apart and the failure is silent.
+> The endpoint is `/memberships/`, not `/members/`. `GET /orgs/{org}/members/{user}`
+> is a *check*, not a read — `204 No Content` for a member, `404` for a
+> non-member — so it never returns a membership object to read `.state` from.
+> Worth knowing, because the two paths sit one word apart and the failure is
+> silent: `--jq .state` on `/members/` prints nothing, or prints an error,
+> and never `active`.
 
 > If GitHub asks for two-factor authentication on the invitation, complete it —
 > the invitation is not usable until you do.
@@ -292,10 +295,15 @@ the organization membership is pending. As the teammate, open the invitation
 email, accept it, and confirm:
 
 ```bash
-gh api "orgs/${ORG_LOGIN}/members/${TEACHME}" --jq .state
+gh api "orgs/${ORG_LOGIN}/memberships/${TEACHME}" --jq .state
 ```
 
 Expected: `active`.
+
+> The membership also has to be *visible*. An organization member who has kept
+> their membership private does not appear in the member list, so
+> `gh api "orgs/${ORG_LOGIN}/members" --jq '.[].login'` will not list them
+> either — the `/memberships/` endpoint is the one that always answers.
 
 ### 2.4 Fill in the team topology
 
