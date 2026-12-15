@@ -45,57 +45,168 @@ else
   bad "a Dependabot pull request was merged" "one merged PR" "(none found)"
 fi
 
-# 6. The CSV flaw is fixed on main, and a test covers it.
+# 6. The CSV flaw is fixed on main, and the fix is real.
 #
-# Four separate checks, because the lab's success criteria name four things:
-# the helper exists, the code calls it, it neutralises every character that
-# makes a spreadsheet treat a cell as a formula, and a test covers the fix.
-# Grepping for the word "csvCell" alone passed on a file that declared the
-# helper, never called it, and neutralised nothing.
-export_content="$(api "repos/${REPO_SLUG}/contents/src/application/exportReport.ts?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
+# The other checks in this file read GitHub-side state. This one EXECUTES the
+# production code. A grep cannot tell a working fix from dead code: a
+# csvCell nobody calls, a risky-prefix regex nobody uses, and a test that
+# asserts nothing all satisfy one. So the verifier owns the adversarial input
+# and runs the real toCsv against it - "=", "+", "-" and "@", which are exactly
+# the four characters that make a spreadsheet treat a cell as a formula.
+#
+# The code under test is main's, not the working tree's: the lab requires
+# everything to be on main before the verifier can see it. main's src/ tree
+# is fetched, mirrored into a scratch directory and run with the repo's own
+# vitest, which is what resolves the ".js" import specifiers the source uses.
+probe_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+probe_dir="${probe_root}/.lab11-verify-$$"
+behaviour_ok=1
+test_ok=1
+behaviour_detail=""
+test_detail=""
 
-if printf '%s' "$export_content" | grep -qE "csvCell"; then
-  ok "the CSV export defines a csvCell helper"
+# jq on Windows writes CRLF, and a trailing \r inside a path or a number
+# breaks the lookup that follows. Strip it, the way reset.sh does.
+jq_lines() { jq "$@" | tr -d '\r'; }
+
+cleanup_probe() { rm -rf "$probe_dir" 2>/dev/null || true; }
+trap cleanup_probe EXIT
+mkdir -p "$probe_dir"
+
+# 6a. Mirror main's src/ tree into the scratch directory.
+tree_json="$(api "repos/${REPO_SLUG}/git/trees/main?recursive=1" 2>/dev/null)"
+if [ -z "$tree_json" ]; then
+  behaviour_ok=0; test_ok=0
+  behaviour_detail="main's tree could not be read"
+  test_detail="main's tree could not be read"
 else
-  bad "the CSV export defines a csvCell helper" "a csvCell helper" "(not found on main)"
-fi
-
-# Declared is not the same as used.
-csvcell_refs="$(printf '%s' "$export_content" | grep -oE "csvCell" | grep -c . || true)"
-if [ "${csvcell_refs:-0}" -ge 2 ]; then
-  ok "the CSV export calls csvCell"
-else
-  bad "the CSV export calls csvCell" "a call site as well as the declaration" "(found ${csvcell_refs:-0} reference(s))"
-fi
-
-# The helper must guard every character that makes a spreadsheet treat a cell
-# as a formula: =, +, - and @. The lab offers one implementation; another is
-# fine as long as the character classes cover all four.
-guard_eq=0; guard_plus=0; guard_dash=0; guard_at=0
-while IFS= read -r cls; do
-  [ -z "$cls" ] && continue
-  case "$cls" in *'='*) guard_eq=1 ;; esac
-  case "$cls" in *'+'*) guard_plus=1 ;; esac
-  case "$cls" in *'-'*) guard_dash=1 ;; esac
-  case "$cls" in *'@'*) guard_at=1 ;; esac
-done <<EOF
-$(printf '%s' "$export_content" | grep -oE '\[[^]]+\]' || true)
+  if [ "$(printf '%s' "$tree_json" | jq_lines -r '.truncated // false' 2>/dev/null)" = "true" ]; then
+    behaviour_ok=0; test_ok=0
+    behaviour_detail="main's tree listing was truncated"
+    test_detail="main's tree listing was truncated"
+  else
+    while IFS= read -r src_path; do
+      [ -z "$src_path" ] && continue
+      mkdir -p "$probe_dir/$(dirname "$src_path")"
+      api "repos/${REPO_SLUG}/contents/${src_path}?ref=main" --jq '.content' 2>/dev/null \
+        | base64 -d > "$probe_dir/${src_path}" 2>/dev/null
+      [ -s "$probe_dir/${src_path}" ] || {
+        behaviour_ok=0; test_ok=0
+        behaviour_detail="${src_path} could not be fetched"
+        test_detail="${src_path} could not be fetched"
+      }
+    done <<EOF
+$(printf '%s' "$tree_json" | jq_lines -r '.tree[] | select(.type=="blob") | select(.path | startswith("src/")) | .path' 2>/dev/null)
 EOF
-if [ "$guard_eq" -eq 1 ] && [ "$guard_plus" -eq 1 ] && [ "$guard_dash" -eq 1 ] && [ "$guard_at" -eq 1 ]; then
-  ok "the CSV export neutralises =, +, - and @"
-else
-  bad "the CSV export neutralises =, +, - and @" "character classes covering =, +, - and @" "(none found on main)"
+  fi
 fi
 
-# "A fix without a test is half a fix" - the lab says it, so check it. The
-# seeded test file holds two cases; the instructed case makes three.
-test_content="$(api "repos/${REPO_SLUG}/contents/src/application/exportReport.test.ts?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null)"
-it_count="$(printf '%s' "$test_content" | grep -oE "\b(it|test)\(" | grep -c . || true)"
-if [ "${it_count:-0}" -ge 3 ] && printf '%s' "$test_content" | grep -qE "csvCell|=cmd|Acme, Inc"; then
+if [ "$behaviour_ok" -eq 1 ] && [ "$test_ok" -eq 1 ]; then
+  # 6b. The verifier's own test. It imports the production toCsv, feeds it
+  # verifier-owned hostile values and asserts the resulting cell neither
+  # begins with a formula character nor splits the row in two.
+  mkdir -p "$probe_dir/src/application"
+  cat > "$probe_dir/src/application/lab11-verify.test.ts" <<'LAB11_PROBE'
+import { describe, expect, it } from 'vitest';
+import { toCsv } from './exportReport.js';
+import type { Order } from '../domain/order.js';
+
+const order = (customerId: string): Order => ({
+  id: 'o-1',
+  customerId,
+  region: 'US-CA',
+  placedAt: '2026-01-02T03:04:05.000Z',
+  lines: [{ sku: 'SKU-1', quantity: 2, unitPriceCents: 1_500 }],
+});
+
+// Split a CSV row into cells, honouring double quotes, so that a cell
+// containing a comma is not mistaken for two cells.
+const cells = (row: string): string[] => {
+  const out: string[] = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < row.length; i += 1) {
+    const ch = row[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (row[i + 1] === '"') { cur += '"'; i += 1; } else { quoted = false; }
+      } else { cur += ch; }
+    } else if (ch === '"') { quoted = true; }
+    else if (ch === ',') { out.push(cur); cur = ''; }
+    else { cur += ch; }
+  }
+  out.push(cur);
+  return out;
+};
+
+describe('the CSV export neutralises formula-leading values', () => {
+  for (const payload of ["=cmd|'/c calc'!A1", '+cmd', '-cmd', '@cmd']) {
+    it(`neutralises a value beginning with ${payload.charAt(0)}`, () => {
+      const row = toCsv([order(payload)]).split('\n')[1];
+      expect(cells(row)[1]).not.toMatch(/^[=+\-@]/);
+    });
+  }
+
+  it('keeps a value containing a comma in one cell', () => {
+    const row = toCsv([order('Acme, Inc.')]).split('\n')[1];
+    expect(cells(row)).toHaveLength(7);
+    expect(cells(row)[1]).toContain('Acme, Inc.');
+  });
+});
+LAB11_PROBE
+
+  # 6c. Run it, plus the learner's own exportReport test, with the repo's
+  # vitest. The JSON reporter says how many cases each file actually ran.
+  if [ ! -d "${probe_root}/node_modules" ]; then
+    behaviour_ok=0; test_ok=0
+    behaviour_detail="node_modules is missing - run pnpm install first"
+    test_detail="node_modules is missing - run pnpm install first"
+  else
+    vitest_bin="${probe_root}/node_modules/.bin/vitest"
+    [ -x "$vitest_bin" ] || vitest_bin="${probe_root}/node_modules/.bin/vitest.cmd"
+    if [ ! -f "$vitest_bin" ]; then
+      behaviour_ok=0; test_ok=0
+      behaviour_detail="vitest is not installed - run pnpm install first"
+      test_detail="vitest is not installed - run pnpm install first"
+    elif ! (cd "$probe_root" && "$vitest_bin" run --root "$probe_dir" src/application \
+             --reporter=json --outputFile=results.json) > "$probe_dir/run.log" 2>&1; then
+      behaviour_ok=0; test_ok=0
+      behaviour_detail="$(grep -m1 -E 'AssertionError|Error:' "$probe_dir/run.log" 2>/dev/null | head -c 200)"
+      [ -n "$behaviour_detail" ] || behaviour_detail="the CSV export still emits a formula-leading cell"
+      test_detail="the test run failed - see the output below"
+    else
+      # The learner's own test file must exist, must have been executed, and
+      # must hold more than the two seeded cases - a fix without a test is
+      # half a fix. The count is of cases that RAN, not of the word "it(" in
+      # the source, so a test file that asserts nothing does not inflate it.
+      learner_cases="$(jq_lines -r '[.testResults[] | select(.name | endswith("exportReport.test.ts")) | .assertionResults | length] | first // 0' \
+        "$probe_dir/results.json" 2>/dev/null)"
+      learner_cases="${learner_cases:-0}"
+      if [ "${learner_cases:-0}" -lt 3 ]; then
+        test_ok=0
+        test_detail="exportReport.test.ts ran ${learner_cases} case(s); the regression test is missing"
+      fi
+    fi
+  fi
+fi
+
+if [ "$behaviour_ok" -eq 1 ]; then
+  ok "the CSV export neutralises formula-leading values"
+else
+  bad "the CSV export neutralises formula-leading values" \
+      "no cell begins with =, +, - or @, and a row keeps its 7 columns" \
+      "(${behaviour_detail:-the probe did not run})"
+fi
+
+if [ "$test_ok" -eq 1 ]; then
   ok "a test covers the CSV-injection fix"
 else
-  bad "a test covers the CSV-injection fix" "a third case in exportReport.test.ts, using csvCell or the =cmd payload" "(found ${it_count:-0} case(s))"
+  bad "a test covers the CSV-injection fix" \
+      "a third case in exportReport.test.ts, executed and passing" \
+      "(${test_detail:-the test run did not complete})"
 fi
+
+[ -f "$probe_dir/run.log" ] && sed -n '1,30p' "$probe_dir/run.log" | sed 's/^/        /'
 
 # 7. The incident runbook exists
 inc="docs/runbooks/security-incident.md"
