@@ -51,6 +51,11 @@ token instead of switching accounts:
 GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve --repo "$REPO_SLUG"
 ```
 
+> **Resolve it in a shell where _you_ are the active account.** The freezing
+> is per shell. A shell that sources `env.sh` while the teammate is the
+> active `gh` account resolves `GITHUB_USER` to the teammate, and every
+> name derived from it moves with it. §1 says more about this.
+
 Check what you got:
 
 ```bash
@@ -165,8 +170,8 @@ gh auth login          # sign in as the teammate, in a second terminal
 gh auth status         # both accounts listed
 ```
 
-**You never need to `gh auth switch`.** The kit always runs as _you_, so
-switching would only change which account the `gh` calls use — and the labs
+**Keep _your_ account active.** The kit always runs as _you_, so you should
+never switch to the teammate account as a way of doing the labs — the labs
 deliberately keep targeting your own organization. To act as the teammate for a
 single command, pass their token instead:
 
@@ -176,6 +181,31 @@ GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve --repo 
 
 > This `GH_TOKEN=...` pattern is how a real service-account reviewer bot is
 > wired. It is not a lab trick.
+
+**But the active account still matters.** `gh auth switch --user "$TEACHME"`
+is a legitimate thing to do while setting up — signing the teammate in can
+leave _them_ active — and `gh api` and `gh auth refresh` both follow the
+active account. If the teammate is active when a shell sources
+`curriculum/scripts/env.sh`, then `GITHUB_USER` resolves to the teammate,
+and every derived name moves with it:
+
+| Variable        | Teammate active             | You active             |
+| --------------- | --------------------------- | ---------------------- |
+| `GITHUB_USER`   | `yourhandle-mate`           | `yourhandle`           |
+| `TEACHME`       | `yourhandle-mate-mate`      | `yourhandle-mate`      |
+| `ORG_LOGIN`     | `yourhandle-mate-emu`       | `yourhandle-emu`       |
+| `REHEARSAL_ORG` | `yourhandle-mate-rehearsal` | `yourhandle-rehearsal` |
+
+Check it before you run anything, and switch back if it is wrong:
+
+```bash
+gh auth status                # "- Active account: true" marks the one in use
+gh auth switch --user yourhandle
+```
+
+A `gh auth refresh` that fails with _"received credentials for X, did you
+use the correct account in the browser?"_ means the browser was signed in as
+one account while `gh` was refreshing the other.
 
 **Also:** open a second browser profile (Chrome → Settings → Profiles → Add) and
 sign the teammate in there. You need both sessions live at the same time to

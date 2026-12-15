@@ -659,6 +659,13 @@ the teammate's token instead.
 GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve --repo "$REPO_SLUG"
 ```
 
+> **Resolve it in a shell where _you_ are the active account.** The freezing
+> is per shell. A shell that sources `env.sh` while the teammate is the active
+> `gh` account resolves `GITHUB_USER` to the teammate, and every name derived
+> from it moves with it — `TEACHME` becomes `yourhandle-mate-mate`, and both
+> organizations are created under the wrong login. `gh api` and
+> `gh auth refresh` follow the active account too.
+
 **Which environment is targeted.** `XGH_TIER` picks the organization and the
 repository; every other name is derived from those two, so one switch retargets
 the whole kit:
@@ -2369,6 +2376,11 @@ token instead of switching accounts:
 GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve --repo "$REPO_SLUG"
 ```
 
+> **Resolve it in a shell where _you_ are the active account.** The freezing
+> is per shell. A shell that sources `env.sh` while the teammate is the active
+> `gh` account resolves `GITHUB_USER` to the teammate, and every name derived
+> from it moves with it. §1 says more about this.
+
 Check what you got:
 
 ```bash
@@ -2483,8 +2495,8 @@ gh auth login          # sign in as the teammate, in a second terminal
 gh auth status         # both accounts listed
 ```
 
-**You never need to `gh auth switch`.** The kit always runs as *you*, so
-switching would only change which account the `gh` calls use — and the labs
+**Keep *your* account active.** The kit always runs as *you*, so you should
+never switch to the teammate account as a way of doing the labs — the labs
 deliberately keep targeting your own organization. To act as the teammate for a
 single command, pass their token instead:
 
@@ -2494,6 +2506,25 @@ GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve --repo 
 
 > This `GH_TOKEN=...` pattern is how a real service-account reviewer bot is
 > wired. It is not a lab trick.
+
+**But the active account still matters.** `gh auth switch --user "$TEACHME"`
+is a legitimate thing to do while setting up — signing the teammate in can
+leave *them* active — and `gh api` and `gh auth refresh` both follow the
+active account. If the teammate is active when a shell sources
+`curriculum/scripts/env.sh`, then `GITHUB_USER` resolves to the teammate,
+and every derived name moves with it: `TEACHME` becomes
+`yourhandle-mate-mate`, `ORG_LOGIN` becomes `yourhandle-mate-emu` and
+`REHEARSAL_ORG` becomes `yourhandle-mate-rehearsal`. Check it before you run
+anything, and switch back if it is wrong:
+
+```bash
+gh auth status                # "- Active account: true" marks the one in use
+gh auth switch --user yourhandle
+```
+
+A `gh auth refresh` that fails with *"received credentials for X, did you use
+the correct account in the browser?"* means the browser was signed in as one
+account while `gh` was refreshing the other.
 
 **Also:** open a second browser profile (Chrome → Settings → Profiles → Add) and
 sign the teammate in there. You need both sessions live at the same time to
@@ -6922,7 +6953,15 @@ Expected: your rehearsal organization login.
 - [ ] **Step 4: Mirror the repositories, the teams and the membership**
 
 ```bash
-gh repo create "${REHEARSAL_ORG}/xghcollab"   --public --add-readme
+# The kit repository is created EMPTY, without --add-readme. --add-readme
+# seeds main with a README commit whose root is unrelated to the kit's
+# history, and the push in Step 5 would then be a non-fast-forward that
+# git rejects - and Global Constraint 9 forbids forcing it. An empty
+# repository has no branches, so the first push is simply a new branch.
+# The three sibling repositories keep their README: nothing pushes a
+# foreign history at their main, and Lab 10 only creates a new branch in
+# platform-api.
+gh repo create "${REHEARSAL_ORG}/xghcollab"   --public
 gh repo create "${REHEARSAL_ORG}/platform-api" --public --add-readme
 gh repo create "${REHEARSAL_ORG}/shared-lib"   --public --add-readme
 gh repo create "${REHEARSAL_ORG}/web-app"      --public --add-readme
@@ -6963,8 +7002,23 @@ From this repository's clone:
 
 ```bash
 git remote add rehearsal "https://github.com/${REHEARSAL_ORG}/xghcollab.git"
-git push rehearsal main
+git push rehearsal HEAD:main
 ```
+
+> **Why `HEAD:main` and not `main`.** The refspec's left side names the
+> branch to push and the right side names the branch it becomes. `HEAD` is
+> whatever branch you are on, so the kit is pushed under whichever name
+> this build used — the branch does not have to be called `main`, and the
+> plan never hard-codes a branch name because the kit is forked by other
+> people. The rehearsal repository's `main` is what the labs read: seven
+> verify scripts fetch `?ref=main`, and Lab 11's probe fetches `main`'s
+> `src/` tree, so the kit has to be on that branch.
+>
+> `git push rehearsal main` would push the branch literally named `main`,
+> whatever that holds. If your build branch is not called `main` — and a
+> build branch rarely is — that pushes the wrong tree, and the rehearsal
+> clone ends up without `curriculum/scripts/env.sh`, without the labs and
+> without `verify-all.sh`.
 
 - [ ] **Step 6: Rehearse each lab in a separate clone**
 
@@ -6994,7 +7048,7 @@ learner's repository, push it to the rehearsal repository, and re-run the lab.
 
 ```bash
 # from the learner's clone:
-git push rehearsal main
+git push rehearsal HEAD:main
 # then, in the rehearsal clone:
 git pull origin main
 ```

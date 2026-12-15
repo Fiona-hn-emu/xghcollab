@@ -54,6 +54,13 @@ the teammate's token instead.
 GH_TOKEN="$(gh auth token --user "$TEACHME")" gh pr review <n> --approve --repo "$REPO_SLUG"
 ```
 
+> **Resolve it in a shell where _you_ are the active account.** The freezing
+> is per shell. A shell that sources `env.sh` while the teammate is the active
+> `gh` account resolves `GITHUB_USER` to the teammate, and every name derived
+> from it moves with it — `TEACHME` becomes `yourhandle-mate-mate`, and both
+> organizations are created under the wrong login. `gh api` and
+> `gh auth refresh` follow the active account too.
+
 **Which environment is targeted.** `XGH_TIER` picks the organization and the
 repository; every other name is derived from those two, so one switch retargets
 the whole kit:
