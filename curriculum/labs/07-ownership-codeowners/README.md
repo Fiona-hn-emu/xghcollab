@@ -160,6 +160,47 @@ _independence of review_.
 >   contents: read
 >   pull-requests: read
 > ```
+>
+> **A gate that checks approvals has to run again when the approval
+> arrives.** A `pull_request` event fires when the branch is pushed — before
+> anybody has reviewed anything. The gate is red then, and it stays red: the
+> review lands afterwards and nothing re-runs the job. The pull request sits
+> with a failing gate until its author pushes again, which is a strange thing
+> to ask of somebody who has already done the review.
+>
+> So the workflow listens for the review as well:
+>
+> ```yaml
+> on:
+>   pull_request:
+>   pull_request_review:
+>     types: [submitted, dismissed]
+> ```
+>
+> and the gate job runs on that event too:
+>
+> ```yaml
+> if: github.event_name != 'push'
+> ```
+>
+> Two details follow from it.
+>
+> - The job that checks the branch name cannot read `github.head_ref` on a
+>   `pull_request_review` event — that context is only filled for
+>   `pull_request` — so it takes the name from the payload instead:
+>
+>   ```yaml
+>   env:
+>     GITHUB_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+>   ```
+>
+> - The jobs that have nothing to do with the review should not re-run on it.
+>   A job skipped by an `if:` still reports a check, so a required context
+>   stays satisfied; a job that re-runs spends a runner on every review:
+>
+>   ```yaml
+>   if: github.event_name != 'pull_request_review'
+>   ```
 
 ### 5. Also enforce a branch naming convention
 

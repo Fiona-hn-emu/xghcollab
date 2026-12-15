@@ -2674,15 +2674,26 @@ operate on:
 | Team | Members |
 |---|---|
 | `team-core` | you and the teammate |
-| `team-platform` | you |
+| `team-platform` | you and the teammate |
 | `team-web` | the teammate |
 
 ```bash
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/memberships/${TEACHME}"
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/memberships/${GITHUB_USER}"
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/memberships/${TEACHME}"
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/memberships/${GITHUB_USER}"
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_WEB}/memberships/${TEACHME}"
 ```
+
+> **Why the teammate is on two teams.** The asymmetry that matters is the
+> _permission_, not the head count: the teammate inherits `push` on the lab
+> repository through `team-core` and only `triage` on `web-app` through
+> `team-web`, and Lab 00's drill and Lab 12's offboarding drill both turn on
+> that difference. But a team that owns code must contain somebody other
+> than you — Lab 07's `CODEOWNERS` names `team-platform` as the owner of most
+> paths, and its gate refuses a pull request that only *you* approved, so a
+> `team-platform` holding only you would leave every pull request after
+> Lab 07 red for a reason the lab never explains.
 
 **Then take yourself off `team-web`.** Creating a team adds you to it: the
 endpoint that creates a team also makes the organization owner who created it
@@ -2710,7 +2721,7 @@ for t in "$TEAM_CORE" "$TEAM_PLATFORM" "$TEAM_WEB"; do
 done
 ```
 
-Expected: `active` for the four pairs in the table above, and `-` for the rest.
+Expected: `active` for the five pairs in the table above, and `-` for the rest.
 
 ---
 
@@ -5614,6 +5625,17 @@ Tasks:
    follow the base branch, and a reopened pull request re-runs the gate
    against a stale copy of it. Every gate job should also state its
    permissions explicitly (`contents: read`, `pull-requests: read`).
+   **A gate that checks approvals has to run again when the approval
+   arrives.** A `pull_request` event fires when the branch is pushed — before
+   anybody has reviewed anything — so the gate is red then and stays red: the
+   review lands afterwards and nothing re-runs the job. The workflow has to
+   listen for the review as well (`pull_request_review: types:
+   [submitted, dismissed]`), the gate job has to run on that event
+   (`if: github.event_name != 'push'`), the branch-name job has to take the
+   branch name from the payload rather than from `github.head_ref` — which is
+   empty on a review event — and the jobs that have nothing to do with the
+   review should skip it (`if: github.event_name != 'pull_request_review'`),
+   because a skipped job still reports a check.
 5. **Also enforce a branch naming convention**, with the same technique: a job
    that checks the head branch name matches
    `^(feat|fix|docs|chore|hotfix|lab)/[a-z0-9-]+$`. The `hotfix` and `lab`
@@ -7268,10 +7290,14 @@ Lab 00's verifier fails on a team membership that is correct on paper.
 gh api --method PUT "orgs/${REHEARSAL_ORG}/memberships/${TEACHME}" --jq .state
 
 # The topology is deliberately asymmetric. That asymmetry is what Lab 00's
-# least-privilege drill and Lab 12's offboarding drill operate on.
+# least-privilege drill and Lab 12's offboarding drill operate on. The
+# teammate is on two teams: a team that owns code must contain somebody
+# other than you, or Lab 07's gate can never pass for a pull request you
+# opened.
 gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-core/memberships/${GITHUB_USER}"
 gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-core/memberships/${TEACHME}"
 gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-platform/memberships/${GITHUB_USER}"
+gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-platform/memberships/${TEACHME}"
 gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-web/memberships/${TEACHME}"
 
 # Then take yourself off team-web. Creating a team adds you to it: the

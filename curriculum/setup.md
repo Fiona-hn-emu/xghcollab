@@ -314,15 +314,29 @@ operate on:
 | Team            | Members              |
 | --------------- | -------------------- |
 | `team-core`     | you and the teammate |
-| `team-platform` | you                  |
+| `team-platform` | you and the teammate |
 | `team-web`      | the teammate         |
 
 ```bash
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/memberships/${TEACHME}"
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/memberships/${GITHUB_USER}"
+gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/memberships/${TEACHME}"
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/memberships/${GITHUB_USER}"
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_WEB}/memberships/${TEACHME}"
 ```
+
+> **Why the teammate is on two teams.** The asymmetry that matters is the
+> _permission_, not the head count: the teammate inherits `push` on the lab
+> repository through `team-core` and only `triage` on `web-app` through
+> `team-web`, and Lab 00's drill and Lab 12's offboarding drill both turn on
+> that difference.
+>
+> But a team that owns code must contain somebody other than you. Lab 07's
+> `CODEOWNERS` names `team-platform` as the owner of most paths, and its gate
+> refuses a pull request that only _you_ approved — so if `team-platform`
+> held only you, that gate could never pass for a pull request you opened,
+> and every pull request after Lab 07 would sit red for a reason the lab
+> never explains.
 
 **Then take yourself off `team-web`.** Creating a team adds you to it: the
 endpoint that creates a team also makes the organization owner who created it
@@ -350,7 +364,8 @@ for t in "$TEAM_CORE" "$TEAM_PLATFORM" "$TEAM_WEB"; do
 done
 ```
 
-Expected: `active` for the four pairs in the table above, and `-` for the rest.
+Expected: `active` for the five pairs in the table above, and `-` for the
+rest.
 
 ---
 
