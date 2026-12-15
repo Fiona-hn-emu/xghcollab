@@ -16,6 +16,12 @@ describe('tax', () => {
     expect(taxCents(999, 'US-CA')).toBe(72);
   });
 
+  it('rounds a refund half away from zero, not towards it', () => {
+    // -1000 * 725 / 10_000 is exactly -72.5 cents of tax. Math.round would
+    // give -72 and hand the customer a cent.
+    expect(taxCents(-1_000, 'US-CA')).toBe(-73);
+  });
+
   it('rounds a half cent up rather than dropping it', () => {
     // 1000 * 725 / 10_000 is exactly 72.5 cents of tax.
     expect(taxCents(1_000, 'US-CA')).toBe(73);

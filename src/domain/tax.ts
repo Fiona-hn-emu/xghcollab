@@ -15,5 +15,9 @@ export function taxRateBps(region: string): number {
 }
 
 export function taxCents(subtotalCents: number, region: string): number {
-  return Math.round((subtotalCents * taxRateBps(region)) / 10_000);
+  const exact = (subtotalCents * taxRateBps(region)) / 10_000;
+  // Round half away from zero. Math.round rounds half towards positive
+  // infinity, so a refund of exactly half a cent was rounded to the wrong
+  // side: Math.round(-72.5) is -72, and the customer kept the cent.
+  return exact < 0 ? -Math.round(-exact) : Math.round(exact);
 }
