@@ -116,8 +116,13 @@ release:
 
 ```bash
 gh api --method POST repos/$REPO_SLUG/milestones \
-  -f title=v1.4 -f due_on=2026-12-31
+  -f title=v1.4 -f due_on=2026-12-31T00:00:00Z
 ```
+
+> `due_on` is a **date-time**, not a date. `-f due_on=2026-12-31` is rejected
+> with `422 — 2026-12-31 is not a valid date-time`. GitHub stores the instant
+> it is given, and reports it back in the organization's time zone, so the
+> date you read afterwards is not always the date you sent.
 
 Read the milestone's closed/total rollup, then note what happens to items past
 the due date. Nothing happens. A milestone is a label with a date and a
