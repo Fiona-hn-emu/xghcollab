@@ -183,14 +183,26 @@ _independence of review_.
 > if: github.event_name != 'push'
 > ```
 >
-> One detail follows from it. The job that checks the branch name cannot read
+> One detail follows from it. The job that checks the branch name cannot use
 > `github.head_ref` on a `pull_request_review` event — that context is only
-> filled for `pull_request` — so it takes the name from the payload instead:
+> filled for `pull_request` — and it cannot use `GITHUB_HEAD_REF` either,
+> because that name belongs to **GitHub**: it is one of GitHub's own
+> environment variables, it is empty for a review event, and a step cannot
+> replace one of them. So the job passes the branch name under a name of its
+> own, and the script reads that:
 >
 > ```yaml
 > env:
->   GITHUB_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+>   PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
 > ```
+>
+> ```bash
+> BRANCH="${PR_HEAD_REF:-}"
+> ```
+>
+> A job that read `GITHUB_HEAD_REF` passes on a `pull_request` event, because
+> GitHub fills it there — and fails on a `pull_request_review` event, for
+> reasons that have nothing to do with the branch name.
 >
 > The pipeline runs again as well. That is wasteful, and a real project would
 > give the gate a workflow of its own so the expensive part is not repeated
