@@ -17,18 +17,40 @@ else
   bad ".github/CODEOWNERS exists on main" "the file" "(not found)"
 fi
 
-# 2. A PR touching src/domain/ requested a team-core reviewer
+# 2. A PR touching src/domain/ asked team-core to review it
+#
+# Two moments of the same fact, because the platform keeps only one of them
+# for long. While the request is outstanding the pull request names the team
+# it asked. Once a member of that team approves, GitHub withdraws the
+# request, and what survives is the approval itself - and only a member of
+# the owning team can supply one, because the code-owner rule is not
+# satisfied by anyone else.
+#
+# Checking only the first moment is a check that can never pass: the request
+# is withdrawn by the very approval the lab is about.
+members="$(api "orgs/${ORG}/teams/${TEAM_CORE}/members" --jq '.[].login' | tr -d '\r' | tr '\n' ' ')"
 found=0
 for pr in $(api "repos/${REPO_SLUG}/pulls?state=all&per_page=50" | jq_lines -r '.[].number'); do
-  files="$(api "repos/${REPO_SLUG}/pulls/${pr}/files" | jq -r '.[].filename')"
+  files="$(api "repos/${REPO_SLUG}/pulls/${pr}/files" | jq_lines -r '.[].filename')"
   case "$files" in
     *src/domain/*)
-      teams="$(api "repos/${REPO_SLUG}/pulls/${pr}/requested_reviewers" --jq '.teams[]?.slug' 2>/dev/null)"
-      if printf '%s' "$teams" | grep -q "$TEAM_CORE"; then
-        ok "PR #${pr} touching src/domain/ requested ${TEAM_CORE}"
-        found=1
-        break
-      fi
+      teams="$(api "repos/${REPO_SLUG}/pulls/${pr}/requested_reviewers" --jq '.teams[]?.slug' | tr -d '\r' | tr '\n' ' ')"
+      case "$teams" in
+        *"$TEAM_CORE"*)
+          ok "PR #${pr} touching src/domain/ requested ${TEAM_CORE}"
+          found=1
+          break
+          ;;
+      esac
+      approvers="$(api "repos/${REPO_SLUG}/pulls/${pr}/reviews" --jq '.[] | select(.state == "APPROVED") | .user.login' | tr -d '\r' | tr '\n' ' ')"
+      for approver in $approvers; do
+        if printf '%s\n' $members | grep -qx "$approver"; then
+          ok "PR #${pr} touching src/domain/ was reviewed by a ${TEAM_CORE} member"
+          found=1
+          break
+        fi
+      done
+      [ "$found" -eq 1 ] && break
       ;;
   esac
 done
