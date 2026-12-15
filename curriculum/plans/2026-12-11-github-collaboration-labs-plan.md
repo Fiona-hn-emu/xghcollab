@@ -4525,7 +4525,7 @@ The file opens with the training banner:
 1. "`gh api --method PATCH repos/$REPO_SLUG -F has_discussions=true` — then
    refresh the Issues tab; the Discussions tab appears next to Issues."
 2. "A milestone is created with `gh api --method POST repos/$REPO_SLUG/milestones
-   -f title=v1.4 -f due_on=2026-12-31`. Attach with
+   -f title=v1.4 -f due_on=2026-12-31T00:00:00Z`. Attach with
    `-f issue_numbers[]=1`."
 3. "`gh issue list --repo "$REPO_SLUG" --label 'needs-repro' --state open`
    finds the triage queue.
