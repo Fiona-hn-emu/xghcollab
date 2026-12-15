@@ -5635,9 +5635,8 @@ Tasks:
    [submitted, dismissed]`), the gate job has to run on that event
    (`if: github.event_name != 'push'`), the branch-name job has to take the
    branch name from the payload rather than from `github.head_ref` — which is
-   empty on a review event — and the jobs that have nothing to do with the
-   review should skip it (`if: github.event_name != 'pull_request_review'`),
-   because a skipped job still reports a check.
+   empty on a review event — and the pipeline runs again too, so that every
+   check the merge gate names is reported again.
 5. **Also enforce a branch naming convention**, with the same technique: a job
    that checks the head branch name matches
    `^(feat|fix|docs|chore|hotfix|lab)/[a-z0-9-]+$`. The `hotfix` and `lab`
