@@ -20,6 +20,11 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# PATH_FILTER, when set, keeps only the pull requests that touched a file
+# under that path prefix. It is defaulted here, before the arguments are
+# parsed, so that --path has something to set.
+PATH_FILTER=""
+
 # shellcheck source=./env.sh
 source "${SCRIPT_DIR}/env.sh" || exit 1
 
@@ -27,6 +32,9 @@ FORMAT="text"
 SINCE="90d"
 while [ $# -gt 0 ]; do
   case "$1" in
+    --path)
+      [ $# -ge 2 ] || { echo "--path needs a value (a path prefix)" >&2; exit 2; }
+      PATH_FILTER="$2"; shift 2 ;;
     --format)
       [ $# -ge 2 ] || { echo "--format needs a value (text or json)" >&2; exit 2; }
       FORMAT="$2"; shift 2 ;;
@@ -117,8 +125,24 @@ fi
 merged_prs='[]'
 fetch "merged pull requests" \
   "repos/${REPO_SLUG}/pulls?state=closed&per_page=100&since=${SINCE_ISO}" merged_prs \
-  '[.[][] | select(.merged_at != null) | select(.merged_at >= $since) | {number, title, author: .user.login, merged_at, merged_by: (.merged_by.login // "-")}]' \
+  '[.[][] | select(.merged_at != null) | select(.merged_at >= $since) | {number, title, author: .user.login, base: (.base.ref // "-"), merged_at, merged_by: (.merged_by.login // "-")}]' \
   --arg since "$SINCE_ISO"
+
+# 1b. Path filtering: keep the pull requests that touched a file under the
+# path prefix. The files API is per pull request, so this is one call each -
+# and it is the call that answers "which pull requests touched src/domain/".
+if [ -n "$PATH_FILTER" ]; then
+  kept_numbers='[]'
+  for pr in $(printf '%s' "$merged_prs" | jq_lines -r '.[].number'); do
+    pr_files="$(api_pages "repos/${REPO_SLUG}/pulls/${pr}/files?per_page=100"       | jq '[.[][] | .filename]' 2>/dev/null)" || pr_files='[]'
+    if printf '%s' "$pr_files" | jq_lines -e --arg p "$PATH_FILTER"       'any(.[]; startswith($p))' >/dev/null 2>&1; then
+      kept_numbers="$(printf '%s' "$kept_numbers" | jq --argjson n "$pr" '. + [$n]')"
+    fi
+  done
+  merged_prs="$(printf '%s' "$merged_prs" | jq --argjson nums "$kept_numbers"     '[.[] | select(.number as $n | $nums | index($n))]')"
+  printf 'audit-trail.sh: %s pull request(s) touched %s
+'     "$(printf '%s' "$merged_prs" | jq 'length')" "$PATH_FILTER" >&2
+fi
 
 # 2. The reviews of every merged pull request.
 reviews='[]'
@@ -161,7 +185,7 @@ fetch "rulesets" \
 
 # 7. Rule bypass candidates: merges that carry no approving review.
 bypasses="$(printf '%s' "$merged_prs" | jq --argjson reviews "$reviews" \
-  '[.[] | . as $pr | {number: $pr.number, title: $pr.title, merged_at: $pr.merged_at, merged_by: $pr.merged_by, approving_reviews: ([$reviews[] | select(.pull_request == $pr.number and .state == "APPROVED")] | length)} | select(.approving_reviews == 0)]')"
+  '[.[] | . as $pr | {number: $pr.number, title: $pr.title, base: $pr.base, merged_at: $pr.merged_at, merged_by: $pr.merged_by, approving_reviews: ([$reviews[] | select(.pull_request == $pr.number and .state == "APPROVED")] | length)} | select(.approving_reviews == 0)]')"
 
 if [ "$FORMAT" = "text" ]; then
   echo "=== Merged pull requests ==="

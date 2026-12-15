@@ -5669,11 +5669,14 @@ Tasks:
    again.
 5. **Also enforce a branch naming convention**, with the same technique: a job
    that checks the head branch name matches
-   `^(feat|fix|docs|chore|hotfix|lab)/[a-z0-9-]+$`. The `hotfix` and `lab`
+   `^(feat|fix|docs|chore|hotfix|lab)/[a-z0-9-]+$|^dependabot/.+`. The `hotfix` and `lab`
    prefixes are not optional: Lab 09 creates a `hotfix/…` branch, and the
    kit's own branches are `lab/NN-slug`. A regex that rejects them fails the
    kit's own pull requests — and if this job is a required status check, the
-   hotfix pull request cannot merge even with a bypass.
+   hotfix pull request cannot merge even with a bypass. `dependabot/…` has to
+   be allowed too, and it is a different shape: a Dependabot branch is
+   `dependabot/npm_and_yarn/minimist-1.2.8` — two segments, an underscore in
+   the first and a dot in the second — and Lab 11 merges one.
 6. **Produce the artifact.** Write `docs/runbooks/code-ownership.md`: the map,
    who to ask, how to request an exception, and why the "not the author" rule
    exists. End with `<!-- produced-by: Lab 07 — ownership-codeowners -->`.
