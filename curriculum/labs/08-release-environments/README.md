@@ -49,9 +49,9 @@ names is you:
 > **The two branch-policy booleans must differ.** The API rejects
 > `protected_branches` and `custom_branch_policies` set to the same value
 > with a 422 — `"custom_branch_policies" and "protected_branches" cannot
-> have the same value`. There is no "any branch" setting: the pair chooses
-> between *protected branches* (the platform's own protection rules) and
-> *custom branch policies* (the names you create on the next endpoint).
+have the same value`. There is no "any branch" setting: the pair chooses
+> between _protected branches_ (the platform's own protection rules) and
+> _custom branch policies_ (the names you create on the next endpoint).
 
 ```bash
 TEACHME_ID="$(gh api "users/${TEACHME}" --jq .id)"
