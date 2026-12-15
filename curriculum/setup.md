@@ -324,6 +324,20 @@ gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/memberships/${GITH
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_WEB}/memberships/${TEACHME}"
 ```
 
+**Then take yourself off `team-web`.** Creating a team adds you to it: the
+endpoint that creates a team also makes the organization owner who created it
+a **maintainer** of that team, whether or not you ask. So after §2.2 you are
+on all three teams, and the table above is not yet true.
+
+```bash
+gh api --method DELETE "orgs/${ORG_LOGIN}/teams/${TEAM_WEB}/memberships/${GITHUB_USER}"
+```
+
+You keep every permission an organization owner has, so nothing is lost — but
+`team-web` now holds only the teammate, which is the point: the drill in
+§4.1 and the offboarding drill in Lab 12 both need a team that the learner
+is *not* on.
+
 Verify each one — this endpoint returns the membership object, so `.state` is
 readable:
 
@@ -400,10 +414,18 @@ gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/repos/${REPO_SLUG}
 Verify:
 
 ```bash
-gh api "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/repos/${REPO_SLUG}" --jq .permissions
+gh api "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/repos" \
+  --jq ".[] | select(.full_name == \"${REPO_SLUG}\") | .permissions"
 ```
 
-Expected: `push`.
+Expected: an object with `"push": true`.
+
+> Read it from the team's **repository list**, not from
+> `GET /orgs/{org}/teams/{team_slug}/repos/{owner}/{repo}`. That path is a
+> *check*, not a read: it answers `204 No Content` when the team has the
+> repository, with no body at all, so `.permissions` from it prints nothing.
+> The list endpoint returns the repository objects, and each one carries its
+> own `permissions`.
 
 ### 4.1 Least-privilege drill
 

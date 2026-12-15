@@ -2643,6 +2643,20 @@ gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/memberships/${GITH
 gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_WEB}/memberships/${TEACHME}"
 ```
 
+**Then take yourself off `team-web`.** Creating a team adds you to it: the
+endpoint that creates a team also makes the organization owner who created it
+a **maintainer** of that team, whether or not you ask. So after §2.2 you are
+on all three teams, and the table above is not yet true.
+
+```bash
+gh api --method DELETE "orgs/${ORG_LOGIN}/teams/${TEAM_WEB}/memberships/${GITHUB_USER}"
+```
+
+You keep every permission an organization owner has, so nothing is lost — but
+`team-web` now holds only the teammate, which is the point: the drill in
+§4.1 and the offboarding drill in Lab 12 both need a team that the learner
+is *not* on.
+
 Verify each one — this endpoint returns the membership object, so `.state` is
 readable:
 
@@ -2719,10 +2733,18 @@ gh api --method PUT "orgs/${ORG_LOGIN}/teams/${TEAM_PLATFORM}/repos/${REPO_SLUG}
 Verify:
 
 ```bash
-gh api "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/repos/${REPO_SLUG}" --jq .permissions
+gh api "orgs/${ORG_LOGIN}/teams/${TEAM_CORE}/repos" \
+  --jq ".[] | select(.full_name == \"${REPO_SLUG}\") | .permissions"
 ```
 
-Expected: `push`.
+Expected: an object with `"push": true`.
+
+> Read it from the team's **repository list**, not from
+> `GET /orgs/{org}/teams/{team_slug}/repos/{owner}/{repo}`. That path is a
+> *check*, not a read: it answers `204 No Content` when the team has the
+> repository, with no body at all, so `.permissions` from it prints nothing.
+> The list endpoint returns the repository objects, and each one carries its
+> own `permissions`.
 
 ### 4.1 Least-privilege drill
 
@@ -7068,6 +7090,12 @@ gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-core/memberships/${GITHUB_
 gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-core/memberships/${TEACHME}"
 gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-platform/memberships/${GITHUB_USER}"
 gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-web/memberships/${TEACHME}"
+
+# Then take yourself off team-web. Creating a team adds you to it: the
+# endpoint that creates a team also makes the organization owner who created
+# it a maintainer of that team. Without this, team-web holds you as well as
+# the teammate, and the asymmetry the drills operate on is not there.
+gh api --method DELETE "orgs/${REHEARSAL_ORG}/teams/team-web/memberships/${GITHUB_USER}"
 ```
 
 **4d. What the teams may do — `curriculum/setup.md` §4 and §4.1.**
@@ -7083,6 +7111,31 @@ gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-core/repos/${REHEARSAL_ORG
 gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-platform/repos/${REHEARSAL_ORG}/xghcollab" -f permission=push
 gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-web/repos/${REHEARSAL_ORG}/web-app" -f permission=triage
 ```
+
+Verify the grants by reading the team's repository list. The single-repository
+path — `GET /orgs/{org}/teams/{team_slug}/repos/{owner}/{repo}` — is a
+*check*, not a read: it answers `204 No Content` with no body, so
+`.permissions` from it prints nothing.
+
+```bash
+for t in team-core team-platform team-web; do
+  printf '%-15s ' "$t"
+  gh api "orgs/${REHEARSAL_ORG}/teams/${t}/repos" \
+    --jq '.[] | .full_name + "  ->  " + (.permissions | to_entries | map(select(.value==true) | .key) | join(","))'
+done
+```
+
+Expected:
+
+```
+team-core       lemonheadhs-rehearsal/xghcollab  ->  pull,push,triage
+team-platform   lemonheadhs-rehearsal/xghcollab  ->  pull,push,triage
+team-web        lemonheadhs-rehearsal/web-app  ->  pull,triage
+```
+
+`team-web` holding `triage` and **not** `push` is the whole point of the
+grant — it is the boundary Lab 00's least-privilege drill and Lab 10's
+cross-repository pull request both operate on.
 
 **Verify every object you created** — a rehearsal that silently failed to
 create its organization would still report success otherwise:
