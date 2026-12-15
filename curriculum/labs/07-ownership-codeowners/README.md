@@ -83,6 +83,47 @@ This is a real production pattern, not a workaround — teams need it even on
 Enterprise, because the platform rule is about _paths_, not about
 _independence of review_.
 
+> **Check the pull request with the base branch's script, not its own.**
+> This is the part that is easy to get wrong, and getting it wrong makes
+> the gate worthless. If the job checks out the pull request and then runs
+> `curriculum/scripts/check-codeowners.sh` from that checkout, an author
+> can edit the script to `exit 0` and wave their own change through — the
+> gate would be bypassable by the very pull request it exists to stop.
+>
+> So the job checks out the base **branch**:
+>
+> ```yaml
+> - uses: actions/checkout@v4
+>   with:
+>     ref: ${{ github.event.pull_request.base.ref }}
+> ```
+>
+> The script, and the `CODEOWNERS` it reads, come from a commit the pull
+> request cannot reach. The pull request's own number and author still come
+> from the event payload, so the check is still about _this_ pull request.
+>
+> **Check out the branch name, not a commit hash.** `base.ref` is a branch
+> name, so the checkout resolves it to whatever that branch points at right
+> now — always the current gate, never a stale one. `base.sha` looks more
+> precise and is not: it is the base commit recorded when the pull request
+> was last synchronized, and it does not follow the base branch when the
+> base branch moves on its own. Close a pull request and reopen it — the
+> ordinary way to re-run a flaky gate — and the `reopened` event still
+> carries the old commit, so the job runs a gate that is several commits out
+> of date. The rehearsal caught exactly that: a pull request with a correct
+> code-owner approval and a red gate, where the gate was running an older
+> copy of the check script that had since been fixed.
+>
+> The same reasoning applies to every gate: a job that runs code from the
+> pull request is running the author's code, not the gate. And every job
+> should say what it is allowed to do:
+>
+> ```yaml
+> permissions:
+>   contents: read
+>   pull-requests: read
+> ```
+
 ### 5. Also enforce a branch naming convention
 
 With the same technique: a job that checks the head branch name matches
