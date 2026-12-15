@@ -280,7 +280,7 @@ gh api --method PUT "orgs/${ORG_LOGIN}/memberships/${TEACHME}" --jq .state
 Expected: `pending`.
 
 > The endpoint is `/memberships/`, not `/members/`. `GET /orgs/{org}/members/{user}`
-> is a *check*, not a read — `204 No Content` for a member, `404` for a
+> is a _check_, not a read — `204 No Content` for a member, `404` for a
 > non-member — so it never returns a membership object to read `.state` from.
 > Worth knowing, because the two paths sit one word apart and the failure is
 > silent: `--jq .state` on `/members/` prints nothing, or prints an error,
@@ -300,7 +300,7 @@ gh api "orgs/${ORG_LOGIN}/memberships/${TEACHME}" --jq .state
 
 Expected: `active`.
 
-> The membership also has to be *visible*. An organization member who has kept
+> The membership also has to be _visible_. An organization member who has kept
 > their membership private does not appear in the member list, so
 > `gh api "orgs/${ORG_LOGIN}/members" --jq '.[].login'` will not list them
 > either — the `/memberships/` endpoint is the one that always answers.
@@ -336,7 +336,7 @@ gh api --method DELETE "orgs/${ORG_LOGIN}/teams/${TEAM_WEB}/memberships/${GITHUB
 You keep every permission an organization owner has, so nothing is lost — but
 `team-web` now holds only the teammate, which is the point: the drill in
 §4.1 and the offboarding drill in Lab 12 both need a team that the learner
-is *not* on.
+is _not_ on.
 
 Verify each one — this endpoint returns the membership object, so `.state` is
 readable:
@@ -422,7 +422,7 @@ Expected: an object with `"push": true`.
 
 > Read it from the team's **repository list**, not from
 > `GET /orgs/{org}/teams/{team_slug}/repos/{owner}/{repo}`. That path is a
-> *check*, not a read: it answers `204 No Content` when the team has the
+> _check_, not a read: it answers `204 No Content` when the team has the
 > repository, with no body at all, so `.permissions` from it prints nothing.
 > The list endpoint returns the repository objects, and each one carries its
 > own `permissions`.
@@ -444,11 +444,11 @@ inherits `push` there.
 Now **as the teammate**, attempt each of these and record what actually
 happened — some will succeed and some will not, and which one is the lesson:
 
-| #   | Attempt                             | Command                                                                                |
-| --- | ----------------------------------- | -------------------------------------------------------------------------------------- |
-| a   | push a branch to the lab repository | `git push origin lab/00-drill`                                                         |
-| b   | merge a pull request                | `gh pr merge <n> --repo "$REPO_SLUG" --admin --squash`                                |
-| c   | change repository settings          | `gh api --method PATCH "repos/${REPO_SLUG}" -F has_issues=false`                       |
+| #   | Attempt                             | Command                                                                                              |
+| --- | ----------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| a   | push a branch to the lab repository | `git push origin lab/00-drill`                                                                       |
+| b   | merge a pull request                | `gh pr merge <n> --repo "$REPO_SLUG" --admin --squash`                                               |
+| c   | change repository settings          | `gh api --method PATCH "repos/${REPO_SLUG}" -F has_issues=false`                                     |
 | d   | create a branch in `web-app`        | `gh api --method POST "repos/${REPO_WEB_APP}/git/refs" -f ref=refs/heads/lab/00-drill -f sha="$SHA"` |
 
 Run them as the teammate without switching accounts:
@@ -466,7 +466,7 @@ export GH_TOKEN="$(gh auth token --user "$TEACHME")"
 > without a strategy the attempt tests nothing at all.
 >
 > **(d) needs the SHA the new branch points at.** Creating a reference means
-> creating a branch *at a commit*, so the request has to carry that commit:
+> creating a branch _at a commit_, so the request has to carry that commit:
 >
 > ```bash
 > SHA="$(gh api "repos/${REPO_WEB_APP}/commits/main" --jq .sha)"
