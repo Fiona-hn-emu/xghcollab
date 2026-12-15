@@ -61,6 +61,13 @@ fi
 # everything to be on main before the verifier can see it. main's src/ tree
 # is fetched, mirrored into a scratch directory and run with the repo's own
 # vitest, which is what resolves the ".js" import specifiers the source uses.
+#
+# Running fetched code is the point of the probe, and it crosses no privilege
+# boundary: the code is the learner's own, in a repository the learner owns,
+# executed on the learner's own machine. The verifier grants the learner
+# nothing they did not already have - they can run that code directly. main
+# is the trust boundary, exactly as it is for the repository's own CI, which
+# executes the same code on every push.
 probe_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 # The scratch directory lives inside the repository because vitest resolves
@@ -247,23 +254,41 @@ LAB11_PROBE
       behaviour_ok=0; test_ok=0
       behaviour_detail="vitest is not installed - run pnpm install first"
       test_detail="vitest is not installed - run pnpm install first"
-    elif ! (cd "$probe_root" && "$vitest_bin" run --root "$probe_dir" src/application \
+    elif ! (cd "$probe_root" && "$vitest_bin" run --root "$probe_dir" src \
              --reporter=json --outputFile=results.json) > "$probe_dir/run.log" 2>&1; then
       behaviour_ok=0; test_ok=0
       behaviour_detail="$(grep -m1 -E 'AssertionError|Error:' "$probe_dir/run.log" 2>/dev/null | head -c 200)"
       [ -n "$behaviour_detail" ] || behaviour_detail="the CSV export still emits a formula-leading cell"
       test_detail="the test run failed - see the output below"
     else
-      # The learner's own test file must exist, must have been executed, and
-      # must hold more than the two seeded cases - a fix without a test is
-      # half a fix. The count is of cases that RAN, not of the word "it(" in
-      # the source, so a test file that asserts nothing does not inflate it.
-      learner_cases="$(jq_lines -r '[.testResults[] | select(.name | endswith("exportReport.test.ts")) | .assertionResults | length] | first // 0' \
+      # The learner's own tests must exist, must have been executed, and must
+      # hold more than the two seeded cases - a fix without a test is half a
+      # fix. The count is of cases that RAN, not of the word "it(" in the
+      # source, so a test file that asserts nothing does not inflate it.
+      learner_cases="$(jq_lines -r '[.testResults[] | select((.name | endswith("lab11-verify.test.ts")) | not) | .assertionResults | length] | add // 0' \
         "$probe_dir/results.json" 2>/dev/null)"
       learner_cases="${learner_cases:-0}"
       if [ "${learner_cases:-0}" -lt 3 ]; then
         test_ok=0
-        test_detail="exportReport.test.ts ran ${learner_cases} case(s); the regression test is missing"
+        test_detail="the learner's tests ran ${learner_cases} case(s); the regression test is missing"
+      fi
+
+      # And the added case has to exercise a formula-leading value, not merely
+      # exist: a case that asserts 1 === 1 would satisfy the count above.
+      # The seeded test file holds no formula-leading literal, so anything the
+      # grep finds was added by the learner.
+      formula_literal=0
+      while IFS= read -r test_file; do
+        [ -z "$test_file" ] && continue
+        if grep -qE "['\"\`][=+@]|['\"\`]-[A-Za-z]" "$test_file" 2>/dev/null; then
+          formula_literal=1
+        fi
+      done <<EOF
+$(find "$probe_dir/src" -name '*.test.ts' 2>/dev/null)
+EOF
+      if [ "$formula_literal" -eq 0 ]; then
+        test_ok=0
+        test_detail="no test exercises a formula-leading value (=, +, - or @)"
       fi
     fi
   fi
@@ -281,7 +306,7 @@ if [ "$test_ok" -eq 1 ]; then
   ok "a test covers the CSV-injection fix"
 else
   bad "a test covers the CSV-injection fix" \
-      "a third case in exportReport.test.ts, executed and passing" \
+      "an added test case that exercises a formula-leading value, executed and passing" \
       "(${test_detail:-the test run did not complete})"
 fi
 
