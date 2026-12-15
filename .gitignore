@@ -39,3 +39,8 @@ Thumbs.db
 # Local agent/tool state
 .claude/settings.local.json
 .superpowers/
+
+# Lab 11's verifier scratch directory - it mirrors main's src/ tree here to
+# execute it. The verifier removes it when it finishes; this covers a run
+# that was interrupted before it could.
+.lab11-verify-*/
