@@ -33,11 +33,11 @@ and a history that says who could do what and when.
 
 The three teams in this organization are deliberately **asymmetric**:
 
-| Team            | Members              | Holds                     |
-| --------------- | -------------------- | ------------------------- |
+| Team            | Members              | Holds                        |
+| --------------- | -------------------- | ---------------------------- |
 | `team-core`     | you and the teammate | `push` on the lab repository |
 | `team-platform` | you                  | `push` on the lab repository |
-| `team-web`      | the teammate         | `triage` on `web-app`     |
+| `team-web`      | the teammate         | `triage` on `web-app`        |
 
 The asymmetry is the point. `team-web` holds `triage` and **not** `push`, so
 the teammate can read `web-app`, triage its issues and comment on pull
@@ -48,12 +48,12 @@ promise from a person.
 
 ## Which repositories exist, and who owns each
 
-| Repository       | Owner                          | What it is                        |
-| ---------------- | ------------------------------ | --------------------------------- |
-| `xghcollab`      | this organization              | the lab repository — the product code and the curriculum |
-| `platform-api`   | this organization              | the HTTP APIs the web client calls |
-| `shared-lib`     | this organization              | code shared between the two        |
-| `web-app`        | this organization              | the web client                      |
+| Repository     | Owner             | What it is                                               |
+| -------------- | ----------------- | -------------------------------------------------------- |
+| `xghcollab`    | this organization | the lab repository — the product code and the curriculum |
+| `platform-api` | this organization | the HTTP APIs the web client calls                       |
+| `shared-lib`   | this organization | code shared between the two                              |
+| `web-app`      | this organization | the web client                                           |
 
 Every repository is owned by the **organization**, not by a person. That is
 what makes the grants above revocable: offboarding removes a person from
@@ -67,7 +67,7 @@ repositories.
 2. **Push and open a pull request** against `main`. The PR title carries the
    convention `[Lab NN] …`, and the `pr-title` check will say so if it does
    not.
-3. **CODEOWNERS routes the review.** The file names the *teams* that must
+3. **CODEOWNERS routes the review.** The file names the _teams_ that must
    review a path — `team-core` for the domain layer, `team-platform` for the
    application layer. GitHub asks those teams, not a person, so the request
    survives someone being on holiday.
@@ -92,7 +92,7 @@ Changing repository settings was **refused**, and creating a branch in
 `web-app` was **refused** too — the first because administration belongs to
 the owner, the second because `team-web` holds `triage`, and `triage` lets
 you manage issues and reviews but not write code. The interesting part is
-that the second refusal is a *team* fact: give the teammate `push` on
+that the second refusal is a _team_ fact: give the teammate `push` on
 `web-app` and the same command would succeed without anyone touching a
 person's permissions at all.
 
