@@ -41,9 +41,17 @@ gh api --method PUT repos/$REPO_SLUG/environments/production --input .github/env
 
 Generate `.github/environments/production.json` with `jq`, so the reviewer id is
 resolved rather than typed by hand. The kit ships
-`.github/environments/staging.json`: staging deploys automatically, so it has
-no reviewers and no branch restriction. Production's file is generated,
-because the reviewer it names is you:
+`.github/environments/staging.json`: staging deploys automatically, so it names
+no reviewers, and it accepts deployments from protected branches only — which
+is where `main` lives. Production's file is generated, because the reviewer it
+names is you:
+
+> **The two branch-policy booleans must differ.** The API rejects
+> `protected_branches` and `custom_branch_policies` set to the same value
+> with a 422 — `"custom_branch_policies" and "protected_branches" cannot
+> have the same value`. There is no "any branch" setting: the pair chooses
+> between *protected branches* (the platform's own protection rules) and
+> *custom branch policies* (the names you create on the next endpoint).
 
 ```bash
 TEACHME_ID="$(gh api "users/${TEACHME}" --jq .id)"
