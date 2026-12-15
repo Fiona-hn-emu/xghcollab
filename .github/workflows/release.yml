@@ -34,11 +34,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - name: Package
-        run: tar --exclude=node_modules --exclude=.git --exclude=coverage -czf orders-api.tgz .
+        run: tar --exclude=node_modules --exclude=.git --exclude=coverage -czf "$RUNNER_TEMP/orders-api.tgz" .
       - uses: actions/upload-artifact@v4
         with:
           name: orders-api
-          path: orders-api.tgz
+          path: ${{ runner.temp }}/orders-api.tgz
 
   # Staging is the automatic path: a merge to main ships here.
   deploy-staging:
