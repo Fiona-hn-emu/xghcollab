@@ -5635,7 +5635,8 @@ Tasks:
    [submitted, dismissed]`), the gate job has to run on that event
    (`if: github.event_name != 'push'`), the branch-name job has to take the
    branch name from the payload rather than from `github.head_ref` — which is
-   empty on a review event — under a name of its own, because `GITHUB_*`
+   empty on a review event — under a name of its own,
+   `PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}`, because `GITHUB_*`
    belongs to GitHub: `GITHUB_HEAD_REF` is one of its own variables, empty
    for a review event, and a step cannot replace one of them. The pipeline
    runs again too, so that every check the merge gate names is reported
