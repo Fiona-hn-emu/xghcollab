@@ -8,7 +8,11 @@
 #          milestone, the lab project, the lab rulesets (main-protection and
 #          hotfix-track) and the lab environments (staging and production).
 # Does NOT touch: git history, releases, packages, the organization itself, and
-#          any ruleset or environment you created by hand.
+#          any ruleset, environment, label or milestone whose name is not one of
+#          the names above. An environment called "staging" that you created by
+#          hand IS deleted: the lab's objects are identified by name, because
+#          GitHub offers no other marker for them. The confirmation prompt names
+#          every environment before anything is deleted.
 #
 # Every destructive group asks for confirmation first. --yes answers yes to all
 # of them, which is what a scripted reset needs. The script exits non-zero if a
@@ -230,6 +234,15 @@ if ! environments="$(gh api --paginate --slurp "repos/${REPO_SLUG}/environments?
 fi
 environment_count="$(printf '%s\n' "$environments" | grep -c . 2>/dev/null)"
 environment_count="${environment_count:-0}"
+if [ "$environment_count" -gt 0 ]; then
+  # Name them before deleting them. The script finds the lab's environments by
+  # name, so a "staging" you created by hand is caught by the same match.
+  # Deleting an environment also destroys its protection rules, its deployment
+  # branch policy and its environment secrets, so say so out loud.
+  printf '  environments to delete: %s\n' "$(printf '%s' "$environments" | tr '\n' ' ')"
+  printf '  deleting an environment also deletes its protection rules, its\n'
+  printf '  deployment branch policy and its environment secrets\n'
+fi
 if confirm "Delete ${environment_count} lab environment(s)?"; then
   for env in $environments; do
     if run gh api --method DELETE "repos/${REPO_SLUG}/environments/${env}" --silent; then
