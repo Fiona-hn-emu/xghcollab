@@ -13,6 +13,11 @@
 # Reads: GITHUB_HEAD_REF.
 set -uo pipefail
 
+printf 'DEBUG: running %s
+' "$0" >&2
+env | grep -i 'HEAD_REF\|GITHUB_REF\|GITHUB_HEAD' >&2
+printf 'DEBUG: GITHUB_HEAD_REF=[%s] PR_HEAD_REF=[%s]
+' "${GITHUB_HEAD_REF:-UNSET}" "${PR_HEAD_REF:-UNSET}" >&2
 BRANCH="${GITHUB_HEAD_REF:-}"
 if [ -z "$BRANCH" ]; then
   printf 'check-branch-name: GITHUB_HEAD_REF must be set\n' >&2
