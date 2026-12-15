@@ -169,6 +169,9 @@ jobs:
           ref: ${{ github.event.pull_request.base.ref }}
       - name: The branch name follows the convention
         env:
-          # `github.head_ref` is empty on a pull_request_review event.
-          GITHUB_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          # `github.head_ref` is empty on a pull_request_review event, and
+          # `GITHUB_HEAD_REF` belongs to GitHub's own namespace - a step
+          # cannot replace one of those. So the job passes the branch name
+          # under a name of its own.
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: bash curriculum/scripts/check-branch-name.sh
