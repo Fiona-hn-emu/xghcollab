@@ -24,8 +24,8 @@ else
 fi
 
 # 2. The shared code was published
-# Needs the read:packages scope (`gh auth refresh -s packages`, which the
-# README's task 4 does before publishing). Without it the API answers 403 and
+# Needs the read:packages scope (`gh auth refresh -s read:packages,write:packages`,
+# which the README's task 4 does before publishing). Without it the API answers 403 and
 # this silently reports 0.
 # The owning account may be an organization or a user account depending on the
 # tier, so try both endpoints.

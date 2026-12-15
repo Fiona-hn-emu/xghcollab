@@ -106,10 +106,16 @@ across both repositories, and Option C, a git submodule, are real InnerSource
 patterns and worth a paragraph in the runbook — but the verifier checks for a
 published package, so publish the package.)
 
-Before publishing, extend the token: `gh auth refresh -s packages`.
+Before publishing, extend the token: `gh auth refresh -s read:packages,write:packages`.
 `GET /orgs/{org}/packages` answers 403 without `read:packages`, and the
 verifier's `api()` helper swallows stderr, so a missing scope is
 indistinguishable from an empty organization.
+
+> **The scope names are `read:packages` and `write:packages`.** There is no
+> scope called `packages`; `gh auth refresh -s packages` fails with
+> `The scopes requested are invalid: packages. (invalid_scope)`. `read:packages`
+> lists packages, `write:packages` publishes them, and the `repo` scope you
+> already have does not cover either.
 
 Prove the consumer installs and imports it, and that the build fails if the
 dependency is wrong. Option A is what enterprises actually do, and it is the

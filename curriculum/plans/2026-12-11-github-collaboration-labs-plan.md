@@ -38,7 +38,7 @@ These apply to every task. Each task's steps implicitly include them.
 8. **Verification scripts are idempotent** — running one twice yields the same result and never errors out on the second run. They assert **GitHub-side state**, not merely local file existence, and exit non-zero if any assertion fails.
 9. **No destructive git operations.** No `git push --force`, no `git reset --hard` on `main`, no history rewriting, no `git clean -fdx` on the working tree. Demonstrating a *rejected* force-push is allowed and is taught in Lab 05 — the prohibition is on the operation succeeding, not on the attempt.
 10. **Git transport.** `git config http.version HTTP/1.1` must be set before any fetch/push (see Task 0.1). Without it, `git fetch` fails intermittently with `OpenSSL SSL_read: Connection was reset`.
-11. **Token scopes.** `gh` must be refreshed with the `project` and `admin:org` scopes before Lab 00: `gh auth refresh -s project,admin:org`. Verified needed: `gh project list` currently fails with `your authentication token is missing required scopes [read:project]`. The organization-administration calls (creating teams, inviting the teammate, granting team access, deleting the rehearsal organization) additionally require that you be the organization's **owner** — a scope alone is not sufficient.
+11. **Token scopes.** `gh` must be refreshed with the `project` and `admin:org` scopes before Lab 00: `gh auth refresh -s project,admin:org`. Verified needed: `gh project list` currently fails with `your authentication token is missing required scopes [read:project]`. The organization-administration calls (creating teams, inviting the teammate, granting team access, deleting the rehearsal organization) additionally require that you be the organization's **owner** — a scope alone is not sufficient. Lab 10 needs two more: `gh auth refresh -s read:packages,write:packages`. There is no scope called `packages` — GitHub rejects it with `invalid_scope` — and the `repo` scope does not cover the package endpoints.
 12. **Labels and branches are namespaced.** Issues carry `lab:NN`; milestones are `v1.4`; cleanup is one script: `curriculum/scripts/reset.sh`. *Learner* branches use a purpose prefix — `feat/…`, `fix/…`, `docs/…`, `chore/…`, `hotfix/…`, `lab/…` — which Lab 07 makes CI enforce. *Kit* branches (anything the curriculum itself creates) use `lab/NN-slug`.
 13. **No machine-specific or account-specific literals.** No absolute local path, no personal account handle and no fixed organization login appears anywhere in the kit. Local paths are derived at run time (`git rev-parse --show-toplevel`); GitHub identities come from `env.sh`; the static files that must name the organization carry a `{{ORG_LOGIN}}` placeholder that `setup.md` instantiates once. The kit is forked by other people: it must work for someone whose folder layout, account name and organization name are all different from the author's.
 
@@ -5941,10 +5941,15 @@ Tasks:
    pnpm workspace across both repositories, and Option C, a git submodule,
    are real InnerSource patterns and worth a paragraph in the runbook — but
    the verifier checks for a published package, so publish the package.)
-   Before publishing, extend the token: `gh auth refresh -s packages`.
+   Before publishing, extend the token: `gh auth refresh -s read:packages,write:packages`.
    `GET /orgs/{org}/packages` answers 403 without `read:packages`, and the
    verifier's `api()` helper swallows stderr, so a missing scope is
    indistinguishable from an empty organization.
+   > **The scope names are `read:packages` and `write:packages`.** There is no
+   > scope called `packages`; `gh auth refresh -s packages` fails with
+   > `The scopes requested are invalid: packages. (invalid_scope)`. `read:packages`
+   > lists packages, `write:packages` publishes them, and the `repo` scope you
+   > already have does not cover either.
    Prove the consumer installs and imports it, and that the build fails if the
    dependency is wrong. Option A is what enterprises actually do, and it is the
    version that keeps the shared code *shared*.
@@ -6017,7 +6022,7 @@ else
 fi
 
 # 2. The shared code was published
-# Needs the read:packages scope (`gh auth refresh -s packages`, which the
+# Needs the read:packages scope (`gh auth refresh -s read:packages,write:packages`, which the
 # README's task 4 does before publishing). Without it the API answers 403 and
 # this silently reports 0.
 # The owning account may be an organization or a user account depending on the
