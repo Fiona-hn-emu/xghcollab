@@ -387,6 +387,10 @@ gh repo create "${ORG_LOGIN}/shared-lib"   --public --add-readme
 # request, so the topology needs the fork.
 gh api --method POST "repos/${ORG_LOGIN}/web-app/forks" \
   -f organization="${ORG_LOGIN}" -f name="platform-api" --jq .full_name
+
+# A fork starts with issues switched off, and Lab 10 proposes the change in
+# an issue before opening the pull request. Turn them on.
+gh api --method PATCH "repos/${ORG_LOGIN}/platform-api" -F has_issues=true --jq .full_name
 ```
 
 Lab 10 builds a shared tax-table module in `platform-api` and consumes it from
