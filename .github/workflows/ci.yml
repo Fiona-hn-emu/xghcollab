@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -40,6 +39,21 @@ jobs:
           # The commitlint step needs the base of the pull request, and the
           # secret scan wants the history rather than one commit.
           fetch-depth: 0
+
+      - name: Secret scan
+        # The gitleaks CLI, run as a container - not
+        # `gitleaks/gitleaks-action`, which now asks for a paid licence key
+        # on any organisation-owned repository ("License key is required").
+        # The CLI itself is free, and the image is pinned so the scan is
+        # reproducible.
+        #
+        # It runs before `pnpm install` on purpose: the scan reads the
+        # working tree, and after an install that tree contains
+        # node_modules, which is thousands of files of other people's code.
+        uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1
+        with:
+          args: dir --no-banner --redact --exit-code 1 .
+
       # No `with: version:` here. The action reads the version from the
       # packageManager field in package.json, and it throws "Multiple versions
       # of pnpm specified" when the two disagree - which would fail every
@@ -67,11 +81,6 @@ jobs:
         # buried in this workflow. Every other advisory still fails this
         # gate.
         run: pnpm audit --audit-level=high
-
-      - name: Secret scan
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Job summary
         if: always()
