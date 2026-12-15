@@ -1071,6 +1071,8 @@ auditConfig:
 # - which means the version-update pull request Lab 11 is about never
 # appears. Pin it, and keep it short.
 minimumReleaseAge: 60
+minimumReleaseAgeExclude:
+  - prettier
 ```
 
 > A single-package repository does not need a **workspace** — there is no

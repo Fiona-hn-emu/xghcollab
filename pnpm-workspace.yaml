@@ -10,3 +10,5 @@ auditConfig:
 # and then pulled is not the package you install, short enough that
 # Dependabot can still do its job.
 minimumReleaseAge: 60
+minimumReleaseAgeExclude:
+  - prettier
