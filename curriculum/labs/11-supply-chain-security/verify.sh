@@ -275,11 +275,14 @@ LAB11_PROBE
 
       # And the added case has to exercise a formula-leading value, not merely
       # exist: a case that asserts 1 === 1 would satisfy the count above.
-      # The seeded test file holds no formula-leading literal, so anything the
-      # grep finds was added by the learner.
+      # Only the test files that exercise the CSV emitters are considered, so
+      # a string like "@example.com" in an unrelated test cannot satisfy
+      # this. The seeded test file holds no formula-leading literal, so
+      # anything found here was added by the learner.
       formula_literal=0
       while IFS= read -r test_file; do
         [ -z "$test_file" ] && continue
+        grep -qE "toCsv|exportOrderCsv" "$test_file" 2>/dev/null || continue
         if grep -qE "['\"\`][=+@]|['\"\`]-[A-Za-z]" "$test_file" 2>/dev/null; then
           formula_literal=1
         fi
