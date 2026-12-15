@@ -76,12 +76,49 @@ team's code when they are also the pull request author. Write a
 
   (`github.event.pull_request.changed_files` is a _count_, not a list.)
 
+- resolves the owning team to the people in it, via the teams API:
+
+  ```bash
+  gh api orgs/$ORG_LOGIN/teams/<team>/members --jq '.[].login'
+  ```
+
 - fails unless an approving review came from an owner **who is not the pull
   request author**.
 
 This is a real production pattern, not a workaround — teams need it even on
 Enterprise, because the platform rule is about _paths_, not about
 _independence of review_.
+
+> **The team call needs a credential the job's own token does not have.**
+> `GITHUB_TOKEN` is an installation token scoped to a single repository. It
+> reads the pull request, the reviews and the changed files without trouble,
+> and it answers **404** for the organization — including
+> `orgs/<org>/teams/<team>/members`. Team membership is an organization
+> question, so the job needs a token with `read:org`, and that token has to
+> come from somewhere the workflow can read: a repository secret.
+>
+> ```bash
+> gh auth token | gh secret set ORG_TOKEN
+> ```
+>
+> One command, and the job has it:
+>
+> ```yaml
+> env:
+>   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+>   ORG_TOKEN: ${{ secrets.ORG_TOKEN }}
+> ```
+>
+> Use `GH_TOKEN` for the repository calls and `ORG_TOKEN` for the one team
+> call. Set the secret **before** you open the pull request, or the gate runs
+> red on a pull request that is actually fine.
+>
+> > **A missing secret must fail the job loudly.** If the team call's error is
+> > swallowed, an empty member list reads as "nobody approved" — a different
+> > failure from "this job cannot see the team", and the second one is the
+> > one that hides a broken gate. Distinguish them: report the API's error
+> > when the call fails, and only report "no approving review came from an
+> > owner" when the call succeeded and nobody matched.
 
 > **Check the pull request with the base branch's script, not its own.**
 > This is the part that is easy to get wrong, and getting it wrong makes
