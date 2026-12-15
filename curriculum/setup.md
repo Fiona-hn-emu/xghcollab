@@ -447,15 +447,37 @@ happened — some will succeed and some will not, and which one is the lesson:
 | #   | Attempt                             | Command                                                                                |
 | --- | ----------------------------------- | -------------------------------------------------------------------------------------- |
 | a   | push a branch to the lab repository | `git push origin lab/00-drill`                                                         |
-| b   | merge a pull request                | `gh pr merge <n> --repo "$REPO_SLUG" --admin`                                          |
+| b   | merge a pull request                | `gh pr merge <n> --repo "$REPO_SLUG" --admin --squash`                                |
 | c   | change repository settings          | `gh api --method PATCH "repos/${REPO_SLUG}" -F has_issues=false`                       |
-| d   | create a branch in `web-app`        | `gh api --method POST "repos/${REPO_WEB_APP}/git/refs" -f ref=refs/heads/lab/00-drill` |
+| d   | create a branch in `web-app`        | `gh api --method POST "repos/${REPO_WEB_APP}/git/refs" -f ref=refs/heads/lab/00-drill -f sha="$SHA"` |
 
 Run them as the teammate without switching accounts:
 
 ```bash
 export GH_TOKEN="$(gh auth token --user "$TEACHME")"
 ```
+
+> **Two of the four need a little more than they say.**
+>
+> **(b) needs a merge strategy.** `gh pr merge` prompts for one when it runs
+> interactively, and refuses without one when it does not:
+> `--merge, --rebase, or --squash required when not running interactively`.
+> That is the CLI refusing to guess, not the API refusing the teammate, so
+> without a strategy the attempt tests nothing at all.
+>
+> **(d) needs the SHA the new branch points at.** Creating a reference means
+> creating a branch *at a commit*, so the request has to carry that commit:
+>
+> ```bash
+> SHA="$(gh api "repos/${REPO_WEB_APP}/commits/main" --jq .sha)"
+> gh api --method POST "repos/${REPO_WEB_APP}/git/refs" \
+>   -f ref=refs/heads/lab/00-drill -f sha="$SHA"
+> ```
+>
+> Without the SHA the request is rejected as malformed —
+> `"sha" wasn't supplied` — whatever permissions the caller has. So the
+> attempt would "fail" for a caller who is perfectly able to create the
+> branch, and the lesson would be the wrong one.
 
 Then write one paragraph in `docs/onboarding/01-first-week.md` recording what
 each permission level could and could not do, and what surprised you.
