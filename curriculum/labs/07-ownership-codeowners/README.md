@@ -83,6 +83,35 @@ This is a real production pattern, not a workaround — teams need it even on
 Enterprise, because the platform rule is about _paths_, not about
 _independence of review_.
 
+> **Check the pull request with the base branch's script, not its own.**
+> This is the part that is easy to get wrong, and getting it wrong makes
+> the gate worthless. If the job checks out the pull request and then runs
+> `curriculum/scripts/check-codeowners.sh` from that checkout, an author
+> can edit the script to `exit 0` and wave their own change through — the
+> gate would be bypassable by the very pull request it exists to stop.
+>
+> So the job checks out the **base** revision:
+>
+> ```yaml
+> - uses: actions/checkout@v4
+>   with:
+>     ref: ${{ github.event.pull_request.base.sha }}
+> ```
+>
+> The script, and the `CODEOWNERS` it reads, come from a commit the pull
+> request cannot reach. The pull request's own number and author still come
+> from the event payload, so the check is still about *this* pull request.
+>
+> The same reasoning applies to every gate: a job that runs code from the
+> pull request is running the author's code, not the gate. And every job
+> should say what it is allowed to do:
+>
+> ```yaml
+> permissions:
+>   contents: read
+>   pull-requests: read
+> ```
+
 ### 5. Also enforce a branch naming convention
 
 With the same technique: a job that checks the head branch name matches
