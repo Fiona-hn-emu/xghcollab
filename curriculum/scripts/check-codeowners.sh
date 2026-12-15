@@ -40,7 +40,11 @@ matches() { # matches <pattern> <path>
   case "$pattern" in
     /) return 1 ;;
     /*)
-      local dir="${pattern%/}"
+      # A leading "/" anchors the pattern to the repository root. The path
+      # itself is relative, so the slash is dropped before comparing - it
+      # is an anchor, not part of the path.
+      local dir="${pattern#/}"
+      dir="${dir%/}"
       [ -z "$dir" ] && return 0
       case "$path" in "$dir" | "$dir"/*) return 0 ;; esac
       return 1
@@ -59,25 +63,33 @@ if [ -z "$files" ]; then
   exit 1
 fi
 
-# The owners of those files. Last match wins, so a later rule replaces an
-# earlier one - which is exactly how CODEOWNERS is documented to behave.
+# The owners of those files.
+#
+# For each changed file, the owner is the owner named by the LAST pattern
+# that matches it - which is what "last match wins" means. The owners of
+# the whole pull request are then the union over the files, because GitHub
+# requests a reviewer for every owner any changed file has.
 owners=""
-while IFS= read -r line; do
-  case "$line" in
-    '' | '#'*) continue ;;
-  esac
-  # "pattern owner1 owner2" - the owner may be a team (@org/team) or a user.
-  pattern="${line%%[[:space:]]*}"
-  rest="${line#"$pattern"}"
-  rest="${rest#"${rest%%[![:space:]]*}"}"
-  [ -z "$pattern" ] && continue
-  [ -z "$rest" ] && continue
-  for f in $files; do
+for f in $files; do
+  owner=""
+  while IFS= read -r line; do
+    case "$line" in
+      '' | '#'*) continue ;;
+    esac
+    # "pattern owner1 owner2" - the owner may be a team (@org/team) or a user.
+    pattern="${line%%[[:space:]]*}"
+    rest="${line#"$pattern"}"
+    rest="${rest#"${rest%%[![:space:]]*}"}"
+    [ -z "$pattern" ] && continue
+    [ -z "$rest" ] && continue
     if matches "$pattern" "$f"; then
-      owners="$rest"
+      owner="$rest"
     fi
-  done
-done < "$CODEOWNERS"
+  done < "$CODEOWNERS"
+  [ -n "$owner" ] && owners="$owners $owner"
+done
+owners="$(printf '%s\n' $owners | sort -u | tr '\n' ' ')"
+owners="${owners% }"
 
 if [ -z "$owners" ]; then
   printf 'check-codeowners: no CODEOWNERS rule matched the changed files\n' >&2
@@ -112,7 +124,7 @@ for owner in $owners; do
         printf 'check-codeowners: the only approving review of the owned code is from the author (%s)\n' "$approver" >&2
         exit 1
       fi
-      printf 'check-codeowners: %s approved, and %s did not write it\n' "$approver" "$author"
+      printf 'check-codeowners: %s approved, and %s did not write it\n' "$approver" "$AUTHOR"
       exit 0
     fi
   done
