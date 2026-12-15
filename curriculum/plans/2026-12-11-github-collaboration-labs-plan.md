@@ -5060,9 +5060,11 @@ Tasks:
     {
       "type": "pull_request",
       "parameters": {
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": true,
         "required_approving_review_count": 1,
-        "required_review_thread_resolution": true,
-        "require_last_push_approval": true
+        "required_review_thread_resolution": true
       }
     },
     {
@@ -5071,7 +5073,8 @@ Tasks:
         "required_status_checks": [
           { "context": "verify" },
           { "context": "pr-title" }
-        ]
+        ],
+        "strict_required_status_checks_policy": false
       }
     },
     {
@@ -5090,8 +5093,17 @@ Tasks:
    Version it in git: the policy is reviewable like any other artifact.
    Apply it:
    `gh api --method POST repos/$REPO_SLUG/rulesets --input .github/rulesets/main.json`.
-   If the API rejects `required_review_thread_resolution` or `require_last_push_approval`,
-   remove that one key and note the rejection in your runbook — API shapes change.
+   **The rule shapes are exact.** If the API rejects the file with
+   `Invalid property /rules/N: data matches no possible input`, the shape of
+   rule `N` is wrong — GitHub matches the whole rule against a union of
+   possible shapes, and a union failure names no field. The `pull_request`
+   rule requires all five of `dismiss_stale_reviews_on_push`,
+   `require_code_owner_review`, `require_last_push_approval`,
+   `required_approving_review_count` and `required_review_thread_resolution`;
+   `required_status_checks` requires `required_status_checks` **and**
+   `strict_required_status_checks_policy`; `allowed_merge_methods` is an
+   array, not a pipe-separated string; and an `integration_id` is optional —
+   omit it, because a `null` is not an integer.
 
 2. **Test each wall.**
    - `git push origin main` → rejected. Read the error; note the bypass hint.
@@ -5136,8 +5148,11 @@ Tasks:
    owned by a *GitHub Free organization*. A personal-account repo on the Free
    plan cannot do this. The org transfer in Lab 00 is what unlocked it.
 
-4. **Bypass lists.** Add the teammate (`$TEACHME`) to the `main` ruleset's
-   `bypass_actors`, then exercise the bypass. Note the docs rule: *actors may
+4. **Bypass lists.** Add a bypass actor to the `main` ruleset's
+   `bypass_actors`, then exercise the bypass. **A bypass actor cannot be a
+   person** — GitHub accepts a repository role, an organization admin, a
+   **team**, or an app, and a user's id is rejected with `Invalid bypass
+   actor`. Give it to the team the person is in. Note the docs rule: *actors may
    only be added to bypass lists when the repository belongs to an
    organization*. Again, only possible because the repo is in the org. **Every
    bypass is recorded** — Lab 12 will prove it.
@@ -5226,10 +5241,22 @@ source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
-rulesets="$(api "repos/${REPO_SLUG}/rulesets")"
+# The LIST endpoint is a summary: it returns each ruleset's id, name and
+# target, and nothing else. `conditions`, `rules` and `bypass_actors` are
+# only on the single-ruleset endpoint, so every ruleset has to be fetched on
+# its own before any of it can be asserted on.
+ruleset_ids="$(api "repos/${REPO_SLUG}/rulesets" | jq_lines -r '.[].id')"
+ruleset_dump="$(mktemp)"
+trap 'rm -f "$ruleset_dump"' EXIT
+: > "$ruleset_dump"
+for id in $ruleset_ids; do
+  api "repos/${REPO_SLUG}/rulesets/${id}" >> "$ruleset_dump"
+  printf '\n' >> "$ruleset_dump"
+done
+rulesets="$(jq -s '.' "$ruleset_dump")"
 
 main_targets="$(printf '%s' "$rulesets" | jq -r '[.[] | select(.target == "branch") | select((.conditions.ref_name.include // []) | any(. == "refs/heads/main" or . == "~DEFAULT_BRANCH"))] | length' 2>/dev/null)"
-hotfix_targets="$(printf '%s' "$rulesets" | jq -r '[.[] | select(.target == "branch") | select((.conditions.ref_name.include // []) | any(. == "hotfix/**"))] | length' 2>/dev/null)"
+hotfix_targets="$(printf '%s' "$rulesets" | jq -r '[.[] | select(.target == "branch") | select((.conditions.ref_name.include // []) | any(. == "hotfix/**" or . == "refs/heads/hotfix/**"))] | length' 2>/dev/null)"
 if [ "${main_targets:-0}" -ge 1 ] && [ "${hotfix_targets:-0}" -ge 1 ]; then
   ok "a ruleset targets the default branch and one targets hotfix/**"
 else
