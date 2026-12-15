@@ -49,10 +49,7 @@ the build. Make that impossible._
     {
       "type": "required_status_checks",
       "parameters": {
-        "required_status_checks": [
-          { "context": "verify" },
-          { "context": "pr-title" }
-        ],
+        "required_status_checks": [{ "context": "verify" }, { "context": "pr-title" }],
         "strict_required_status_checks_policy": false
       }
     },

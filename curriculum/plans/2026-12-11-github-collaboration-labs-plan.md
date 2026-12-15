@@ -5070,10 +5070,7 @@ Tasks:
     {
       "type": "required_status_checks",
       "parameters": {
-        "required_status_checks": [
-          { "context": "verify" },
-          { "context": "pr-title" }
-        ],
+        "required_status_checks": [{ "context": "verify" }, { "context": "pr-title" }],
         "strict_required_status_checks_policy": false
       }
     },
@@ -5459,9 +5456,26 @@ else
 fi
 
 # 2. The ruleset requires the CI contexts
-rs_body="$(api "repos/${REPO_SLUG}/rulesets" | jq -r '[.[] | select(.target == "branch") | select((.conditions.ref_name.include // []) | any(. == "refs/heads/main" or . == "~DEFAULT_BRANCH"))] | .[0].id // empty')"
+#
+# The LIST endpoint for rulesets is a summary - id, name and target only.
+# `conditions` is on the single-ruleset endpoint, so the ruleset that
+# targets the default branch has to be identified by fetching each one.
+ruleset_ids="$(api "repos/${REPO_SLUG}/rulesets" | jq_lines -r '.[].id')"
+rs_body=""
+for id in $ruleset_ids; do
+  one="$(api "repos/${REPO_SLUG}/rulesets/${id}")"
+  [ -z "$one" ] && continue
+  if printf '%s' "$one" | jq -e '
+        .target == "branch"
+        and ((.conditions.ref_name.include // []) | any(. == "refs/heads/main" or . == "~DEFAULT_BRANCH"))
+      ' >/dev/null 2>&1; then
+    rs_body="$one"
+    break
+  fi
+done
+
 if [ -n "$rs_body" ]; then
-  contexts="$(api "repos/${REPO_SLUG}/rulesets/${rs_body}" \
+  contexts="$(printf '%s' "$rs_body" \
     | jq -r '[.rules[]? | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] | join(",")')"
   if [ -n "$contexts" ]; then
     ok "the ruleset requires status checks (${contexts})"
