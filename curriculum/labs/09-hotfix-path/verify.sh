@@ -9,7 +9,7 @@ api() { gh api "$@" 2>/dev/null; }
 
 # 1. A merged PR came from a hotfix branch
 hotfix_pr=""
-for pr in $(api "repos/${REPO_SLUG}/pulls?state=closed&per_page=100" | jq -r '.[] | select(.merged_at != null) | .number'); do
+for pr in $(api "repos/${REPO_SLUG}/pulls?state=closed&per_page=100" | jq_lines -r '.[] | select(.merged_at != null) | .number'); do
   head="$(api "repos/${REPO_SLUG}/pulls/${pr}" --jq '.head.ref')"
   case "$head" in
     hotfix/*) hotfix_pr="$pr"; break ;;

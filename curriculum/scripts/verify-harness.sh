@@ -7,6 +7,24 @@
 VERIFY_PASSED=0
 VERIFY_FAILED=0
 
+# jq_lines <jq arguments...> — jq with CRLF line endings removed.
+#
+# The jq binary for Windows writes its output with CRLF endings, because
+# stdout is in text mode there. Bash's command substitution strips the
+# trailing CRLF, so a SINGLE value looks clean — which is exactly what makes
+# this bug hard to see. Every value before the last keeps its carriage
+# return, and a pull request number with a carriage return in it is not a
+# pull request number: it goes into an API URL, and gh refuses a URL with a
+# control character in it ("invalid control character in URL"). The request
+# then asks for a resource that does not exist, and the assertion reports
+# that nothing was found.
+#
+# Use this wherever jq output is read line by line or iterated. On a platform
+# whose jq writes LF this changes nothing.
+jq_lines() {
+  jq "$@" | tr -d '\r'
+}
+
 if [ -t 1 ]; then
   C_OK=$'\033[32m'; C_BAD=$'\033[31m'; C_OFF=$'\033[0m'
 else

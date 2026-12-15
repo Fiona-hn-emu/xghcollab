@@ -7,14 +7,16 @@ source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
-# Find a merged PR that has both a CHANGES_REQUESTED and an APPROVED review
+# Find a merged PR that has both a CHANGES_REQUESTED and an APPROVED review.
+# jq_lines, because the pull request numbers go into API URLs and jq on
+# Windows writes CRLF - see verify-harness.sh.
 prs="$(api "repos/${REPO_SLUG}/pulls?state=closed&per_page=100" \
-  | jq -r '.[] | select(.merged_at != null) | .number')"
+  | jq_lines -r '.[] | select(.merged_at != null) | .number')"
 
 found_both=""
 found_teammate=""
 for pr in $prs; do
-  states="$(api "repos/${REPO_SLUG}/pulls/${pr}/reviews" | jq -r '.[].state' | sort -u | tr '\n' ',')"
+  states="$(api "repos/${REPO_SLUG}/pulls/${pr}/reviews" | jq_lines -r '.[].state' | sort -u | tr '\n' ',')"
   # Test the two states independently. The states are sorted alphabetically, so
   # the string reads "APPROVED,CHANGES_REQUESTED" — an ordered glob
   # (*CHANGES_REQUESTED*APPROVED*) can never match it.

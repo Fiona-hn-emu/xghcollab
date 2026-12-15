@@ -19,7 +19,7 @@ fi
 
 # 2. A PR touching src/domain/ requested a team-core reviewer
 found=0
-for pr in $(api "repos/${REPO_SLUG}/pulls?state=all&per_page=50" | jq -r '.[].number'); do
+for pr in $(api "repos/${REPO_SLUG}/pulls?state=all&per_page=50" | jq_lines -r '.[].number'); do
   files="$(api "repos/${REPO_SLUG}/pulls/${pr}/files" | jq -r '.[].filename')"
   case "$files" in
     *src/domain/*)

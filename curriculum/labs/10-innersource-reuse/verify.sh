@@ -9,7 +9,7 @@ api() { gh api "$@" 2>/dev/null; }
 
 # 1. A cross-repository pull request exists
 cross=""
-for pr in $(api "repos/${REPO_WEB_APP}/pulls?state=all&per_page=50" | jq -r '.[].number'); do
+for pr in $(api "repos/${REPO_WEB_APP}/pulls?state=all&per_page=50" | jq_lines -r '.[].number'); do
   head_repo="$(api "repos/${REPO_WEB_APP}/pulls/${pr}" --jq '.head.repo.full_name // ""')"
   if [ "$head_repo" = "$REPO_API" ] || [ "$head_repo" = "$REPO_SHARED" ]; then
     cross="$pr"
