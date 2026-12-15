@@ -5755,8 +5755,11 @@ Tasks:
    Generate `.github/environments/production.json` with `jq`, so the reviewer id
    is resolved rather than typed by hand. The kit ships
    `.github/environments/staging.json` — staging deploys automatically, so it
-   has no reviewers and no branch restriction — while production's file is
-   generated, because the reviewer it names is the learner:
+   names no reviewers and accepts protected branches only — while
+   production's file is generated, because the reviewer it names is the
+   learner. The two branch-policy booleans must differ: the API rejects
+   `protected_branches` and `custom_branch_policies` set to the same value
+   with a 422, and there is no "any branch" setting:
    ```bash
    TEACHME_ID="$(gh api "users/${TEACHME}" --jq .id)"
    jq -n --argjson id "$TEACHME_ID" '{
