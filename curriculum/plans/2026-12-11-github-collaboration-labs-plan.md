@@ -6288,15 +6288,24 @@ fi
 # production code. A grep cannot tell a working fix from dead code: a
 # csvCell nobody calls, a risky-prefix regex nobody uses, and a test that
 # asserts nothing all satisfy one. So the verifier owns the adversarial input
-# and runs the real toCsv against it - "=", "+", "-" and "@", which are exactly
-# the four characters that make a spreadsheet treat a cell as a formula.
+# and runs the real emitters against it.
+#
+# Two emitters, not one: toCsv is the seed's, and exportOrderCsv is the copy
+# Lab 01 made of it. Both live in src/application/exportReport.ts and both
+# carry the flaw, so a fix that reaches only one of them is not a fix.
 #
 # The code under test is main's, not the working tree's: the lab requires
 # everything to be on main before the verifier can see it. main's src/ tree
 # is fetched, mirrored into a scratch directory and run with the repo's own
 # vitest, which is what resolves the ".js" import specifiers the source uses.
 probe_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-probe_dir="${probe_root}/.lab11-verify-$$"
+
+# The scratch directory lives inside the repository because vitest resolves
+# "vitest" and the repo's node_modules from the importing file's directory
+# upwards - a directory outside the tree cannot import them. mktemp -d
+# creates it exclusively, so it can never be a pre-planted symlink, and the
+# .gitignore rule keeps a leftover out of a commit.
+probe_dir="$(mktemp -d "${probe_root}/.lab11-verify-XXXXXX" 2>/dev/null)" || probe_dir=""
 behaviour_ok=1
 test_ok=1
 behaviour_detail=""
@@ -6306,9 +6315,8 @@ test_detail=""
 # breaks the lookup that follows. Strip it, the way reset.sh does.
 jq_lines() { jq "$@" | tr -d '\r'; }
 
-cleanup_probe() { rm -rf "$probe_dir" 2>/dev/null || true; }
+cleanup_probe() { [ -n "$probe_dir" ] && rm -rf -- "$probe_dir" 2>/dev/null; return 0; }
 trap cleanup_probe EXIT
-mkdir -p "$probe_dir"
 
 # 6a. Mirror main's src/ tree into the scratch directory.
 tree_json="$(api "repos/${REPO_SLUG}/git/trees/main?recursive=1" 2>/dev/null)"
@@ -6339,22 +6347,58 @@ EOF
 fi
 
 if [ "$behaviour_ok" -eq 1 ] && [ "$test_ok" -eq 1 ]; then
-  # 6b. The verifier's own test. It imports the production toCsv, feeds it
-  # verifier-owned hostile values and asserts the resulting cell neither
-  # begins with a formula character nor splits the row in two.
+  # 6b. A fresh adversarial corpus for every run, so that a fix cannot be
+  # written against four known strings. The four prefixes are the ones the
+  # lab teaches: a spreadsheet treats a cell that begins with =, +, - or @ as
+  # a formula. The bodies are random, so special-casing the exact strings
+  # does not work - only a general prefix guard does.
+  corpus_json="[]"
+  for prefix in '=' '+' '-' '@'; do
+    body="$(od -An -tx1 -N6 /dev/urandom 2>/dev/null | tr -d ' \n')"
+    [ -n "$body" ] || body="$$$(date +%s 2>/dev/null || echo 0)"
+    corpus_json="$(jq_lines -n --arg p "${prefix}${body}" --argjson acc "$corpus_json" '$acc + [$p]' 2>/dev/null)"
+  done
+  if [ "$corpus_json" = "[]" ]; then
+    behaviour_ok=0; test_ok=0
+    behaviour_detail="the adversarial corpus could not be generated"
+    test_detail="the adversarial corpus could not be generated"
+  fi
+fi
+
+if [ "$behaviour_ok" -eq 1 ] && [ "$test_ok" -eq 1 ]; then
+  # 6c. The verifier's own test. It imports both production emitters, feeds
+  # them verifier-owned hostile values in every field of the order, and
+  # asserts that no cell of the emitted row begins with a formula character
+  # and that the row still has its seven columns.
   mkdir -p "$probe_dir/src/application"
+  printf '%s\n' "$corpus_json" > "$probe_dir/src/application/lab11-payloads.json"
   cat > "$probe_dir/src/application/lab11-verify.test.ts" <<'LAB11_PROBE'
 import { describe, expect, it } from 'vitest';
-import { toCsv } from './exportReport.js';
+import * as report from './exportReport.js';
+import corpus from './lab11-payloads.json';
 import type { Order } from '../domain/order.js';
 
-const order = (customerId: string): Order => ({
+const PAYLOADS = corpus as string[];
+
+const base = {
   id: 'o-1',
-  customerId,
+  customerId: 'c-1',
   region: 'US-CA',
   placedAt: '2026-01-02T03:04:05.000Z',
   lines: [{ sku: 'SKU-1', quantity: 2, unitPriceCents: 1_500 }],
-});
+};
+
+// Every string field of the order carries the payload, so every cell of the
+// emitted row has to survive it - not just customer_id.
+const hostile = (payload: string) =>
+  ({
+    ...base,
+    id: payload,
+    customerId: payload,
+    region: payload,
+    placedAt: payload,
+    lines: [{ sku: payload, quantity: 2, unitPriceCents: 1_500 }],
+  }) as unknown as Order;
 
 // Split a CSV row into cells, honouring double quotes, so that a cell
 // containing a comma is not mistaken for two cells.
@@ -6376,19 +6420,54 @@ const cells = (row: string): string[] => {
   return out;
 };
 
+// Both emitters, when they exist. A missing export is reported by the check
+// below rather than crashing the suite.
+const emitters: Array<[string, (orders: Order[]) => string]> = [];
+if (typeof report.toCsv === 'function') emitters.push(['toCsv', report.toCsv]);
+if (typeof report.exportOrderCsv === 'function') {
+  emitters.push(['exportOrderCsv', report.exportOrderCsv]);
+}
+
 describe('the CSV export neutralises formula-leading values', () => {
-  for (const payload of ["=cmd|'/c calc'!A1", '+cmd', '-cmd', '@cmd']) {
-    it(`neutralises a value beginning with ${payload.charAt(0)}`, () => {
-      const row = toCsv([order(payload)]).split('\n')[1];
-      expect(cells(row)[1]).not.toMatch(/^[=+\-@]/);
+  it('exports both CSV emitters', () => {
+    expect(report.toCsv, 'toCsv is missing').toBeTypeOf('function');
+    expect(
+      report.exportOrderCsv,
+      'exportOrderCsv is missing - Lab 01 has to come first',
+    ).toBeTypeOf('function');
+  });
+
+  for (const [name, emit] of emitters) {
+    for (const payload of PAYLOADS) {
+      it(`${name} neutralises a value beginning with ${payload.charAt(0)}`, () => {
+        const rows = emit([hostile(payload)]).split('\n');
+        const row = rows[1];
+        expect(row, `${name} emitted no row for a hostile order`).toBeDefined();
+        const parsed = cells(row);
+        expect(
+          parsed,
+          `${name} split a hostile row into ${parsed.length} cells`,
+        ).toHaveLength(7);
+        for (const cell of parsed) {
+          expect(
+            cell,
+            `${name} emitted an unquoted formula cell: ${cell}`,
+          ).not.toMatch(/^[=+\-@]/);
+        }
+      });
+    }
+
+    it(`${name} keeps a comma-bearing value in one cell`, () => {
+      const row = emit([hostile('Acme, Inc.')]).split('\n')[1];
+      expect(row, `${name} emitted no row`).toBeDefined();
+      const parsed = cells(row);
+      expect(
+        parsed,
+        `${name} split a comma-bearing row into ${parsed.length} cells`,
+      ).toHaveLength(7);
+      expect(parsed[1]).toContain('Acme, Inc.');
     });
   }
-
-  it('keeps a value containing a comma in one cell', () => {
-    const row = toCsv([order('Acme, Inc.')]).split('\n')[1];
-    expect(cells(row)).toHaveLength(7);
-    expect(cells(row)[1]).toContain('Acme, Inc.');
-  });
 });
 LAB11_PROBE
 
