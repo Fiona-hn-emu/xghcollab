@@ -112,3 +112,35 @@ jobs:
           --from "${{ github.event.before }}"
           --to "${{ github.sha }}"
           --verbose
+
+  # The native code-owner rule asks the owning TEAM for a review. It does
+  # not care whether the person who approved is the person who wrote the
+  # change, so a team member approving their own team's code satisfies the
+  # platform and nothing else. This job checks the thing the platform
+  # cannot express.
+  codeowner-approval:
+    name: codeowner-approval
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: An owner who is not the author must have approved
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ORG_LOGIN: ${{ github.repository_owner }}
+        run: bash curriculum/scripts/check-codeowners.sh
+
+  branch-name:
+    name: branch-name
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: The branch name follows the convention
+        env:
+          GITHUB_HEAD_REF: ${{ github.head_ref }}
+        run: bash curriculum/scripts/check-branch-name.sh
