@@ -1064,6 +1064,13 @@ export default {
 auditConfig:
   ignoreCves:
     - CVE-2021-44906
+
+# pnpm refuses to install a package published within the last
+# `minimumReleaseAge` minutes. The default moves between pnpm releases, and
+# when it is large enough, Dependabot cannot re-resolve the lockfile at all
+# - which means the version-update pull request Lab 11 is about never
+# appears. Pin it, and keep it short.
+minimumReleaseAge: 60
 ```
 
 > A single-package repository does not need a **workspace** — there is no

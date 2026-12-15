@@ -5,6 +5,7 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # The runtime dependency is deliberately not grouped - see below.
     groups:
       dev-dependencies:
         dependency-type: development

@@ -1,3 +1,12 @@
 auditConfig:
   ignoreCves:
     - CVE-2021-44906
+
+# pnpm refuses to install a package published within the last
+# `minimumReleaseAge` minutes. The default moves between pnpm releases, and
+# when it is large enough, Dependabot cannot re-resolve the lockfile at all
+# - which means the version-update pull request Lab 11 is about never
+# appears. Pin it, and keep it short: long enough that a package published
+# and then pulled is not the package you install, short enough that
+# Dependabot can still do its job.
+minimumReleaseAge: 60
