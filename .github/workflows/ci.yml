@@ -126,7 +126,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      # The BASE revision, deliberately.
+      # The BASE branch, deliberately.
       #
       # A pull request can change the script that checks it. If the job
       # checked out the pull request and then ran curriculum/scripts/ from
@@ -135,9 +135,14 @@ jobs:
       # pull request it is supposed to stop. So the script that does the
       # checking comes from the base branch, where the pull request cannot
       # reach it.
+      #
+      # The branch NAME, not base.sha. The SHA is the base commit recorded
+      # when the pull request was last synchronized; it does not follow the
+      # base branch, and a reopened pull request re-runs this gate against
+      # a copy of the script that may be several commits out of date.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.ref }}
       - name: An owner who is not the author must have approved
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -155,7 +160,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.ref }}
       - name: The branch name follows the convention
         env:
           GITHUB_HEAD_REF: ${{ github.head_ref }}
