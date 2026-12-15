@@ -65,7 +65,7 @@ engine, which is why teams run more than one. Write the Semgrep rule in task 5
 to catch it deterministically, and fix the flaw:
 
 ```ts
-const RISKY_PREFIX = /^[=+\-@]/;
+const RISKY_PREFIX = /^[=+\-@\t\r]/;
 function csvCell(value: string): string {
   const safe = RISKY_PREFIX.test(value) ? `'${value}` : value;
   return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
@@ -74,6 +74,13 @@ function csvCell(value: string): string {
 
 Add a test that fails without the fix — a `customerId` of `=cmd|'/c calc'!A1`
 and one of `Acme, Inc.`.
+
+`=`, `+`, `-` and `@` are the characters a spreadsheet evaluates as the start
+of a formula. A leading **tab** or **carriage return** is a trigger as well:
+the spreadsheet may skip the whitespace and then evaluate what follows. Guard
+against all six — the verifier checks every one of them, against values it
+generates itself, so it cannot be satisfied by a literal you happened to
+choose.
 
 ### 2. Dependabot
 

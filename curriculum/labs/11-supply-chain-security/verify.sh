@@ -70,16 +70,35 @@ fi
 # executes the same code on every push.
 probe_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
+behaviour_ok=1
+test_ok=1
+behaviour_detail=""
+test_detail=""
+
 # The scratch directory lives inside the repository because vitest resolves
 # "vitest" and the repo's node_modules from the importing file's directory
 # upwards - a directory outside the tree cannot import them. mktemp -d
 # creates it exclusively, so it can never be a pre-planted symlink, and the
 # .gitignore rule keeps a leftover out of a commit.
-probe_dir="$(mktemp -d "${probe_root}/.lab11-verify-XXXXXX" 2>/dev/null)" || probe_dir=""
-behaviour_ok=1
-test_ok=1
-behaviour_detail=""
-test_detail=""
+#
+# If mktemp fails, probe_dir is empty, and every path built from it would be
+# absolute - the next write would land on /src/... instead of inside the
+# repository. So the directory is checked before anything is written, and the
+# probe fails closed.
+probe_dir=""
+probe_ready=0
+if probe_dir="$(mktemp -d "${probe_root}/.lab11-verify-XXXXXX" 2>/dev/null)"; then
+  if [ -n "$probe_dir" ] && [ -d "$probe_dir" ]; then
+    probe_ready=1
+  fi
+fi
+if [ "$probe_ready" -ne 1 ]; then
+  probe_dir=""
+  behaviour_ok=0
+  test_ok=0
+  behaviour_detail="the scratch directory could not be created under ${probe_root}"
+  test_detail="the scratch directory could not be created under ${probe_root}"
+fi
 
 # jq on Windows writes CRLF, and a trailing \r inside a path or a number
 # breaks the lookup that follows. Strip it, the way reset.sh does.
@@ -90,7 +109,11 @@ trap cleanup_probe EXIT
 
 # 6a. Mirror main's src/ tree into the scratch directory.
 tree_json="$(api "repos/${REPO_SLUG}/git/trees/main?recursive=1" 2>/dev/null)"
-if [ -z "$tree_json" ]; then
+if [ "$probe_ready" -ne 1 ]; then
+  # Already recorded above. Nothing may be written without a scratch
+  # directory, so the tree is not fetched at all.
+  :
+elif [ -z "$tree_json" ]; then
   behaviour_ok=0; test_ok=0
   behaviour_detail="main's tree could not be read"
   test_detail="main's tree could not be read"
@@ -102,6 +125,15 @@ else
   else
     while IFS= read -r src_path; do
       [ -z "$src_path" ] && continue
+      # Only a plain relative path is ever written. The listing is already
+      # filtered to src/, but an absolute path or a parent-directory
+      # component would escape the scratch directory, so both are refused.
+      case "$src_path" in
+        /*) continue ;;
+      esac
+      case "/${src_path}/" in
+        */../*) continue ;;
+      esac
       mkdir -p "$probe_dir/$(dirname "$src_path")"
       api "repos/${REPO_SLUG}/contents/${src_path}?ref=main" --jq '.content' 2>/dev/null \
         | base64 -d > "$probe_dir/${src_path}" 2>/dev/null
@@ -118,12 +150,19 @@ fi
 
 if [ "$behaviour_ok" -eq 1 ] && [ "$test_ok" -eq 1 ]; then
   # 6b. A fresh adversarial corpus for every run, so that a fix cannot be
-  # written against four known strings. The four prefixes are the ones the
-  # lab teaches: a spreadsheet treats a cell that begins with =, +, - or @ as
-  # a formula. The bodies are random, so special-casing the exact strings
-  # does not work - only a general prefix guard does.
+  # written against four known strings. The prefixes are the ones the lab
+  # teaches: a spreadsheet treats a cell that begins with =, +, - or @ as a
+  # formula, and a leading tab or CR is a trigger too - the spreadsheet may
+  # skip the whitespace and then evaluate what follows. The bodies are
+  # random, so special-casing the exact strings does not work - only a
+  # general prefix guard does.
+  #
+  # Tab and CR are control bytes, so they cannot be built out of hex and have
+  # to be produced literally. An array, not a word list: a tab is IFS
+  # whitespace and would be split away.
   corpus_json="[]"
-  for prefix in '=' '+' '-' '@'; do
+  prefixes=('=' '+' '-' '@' "$(printf '\t')" "$(printf '\r')")
+  for prefix in "${prefixes[@]}"; do
     body="$(od -An -tx1 -N6 /dev/urandom 2>/dev/null | tr -d ' \n')"
     [ -n "$body" ] || body="$$$(date +%s 2>/dev/null || echo 0)"
     corpus_json="$(jq_lines -n --arg p "${prefix}${body}" --argjson acc "$corpus_json" '$acc + [$p]' 2>/dev/null)"
@@ -226,7 +265,7 @@ if (typeof report.exportOrderCsv === 'function') {
 // cross-references the candidate titles against the report, so a case that
 // was skipped or that failed does not count.
 const EMITTERS = new Set(['toCsv', 'exportOrderCsv']);
-const RISKY = /^[=+@-]/;
+const RISKY = /^[=+\-@\t\r]/;
 
 const riskyLiteral = (node: ts.Node): boolean => {
   if (ts.isStringLiteral(node)) return RISKY.test(node.text);
@@ -311,7 +350,7 @@ describe('the CSV export neutralises formula-leading values', () => {
           expect(
             cell,
             `${name} emitted an unquoted formula cell: ${cell}`,
-          ).not.toMatch(/^[=+\-@]/);
+          ).not.toMatch(/^[=+\-@\t\r]/);
         }
       });
     }
@@ -373,7 +412,7 @@ if [ "$behaviour_ok" -eq 1 ]; then
   ok "the CSV export neutralises formula-leading values"
 else
   bad "the CSV export neutralises formula-leading values" \
-      "no cell begins with =, +, - or @, and a row keeps its 7 columns" \
+      "no cell begins with =, +, -, @, a tab or a CR, and a row keeps its 7 columns" \
       "(${behaviour_detail:-the probe did not run})"
 fi
 
