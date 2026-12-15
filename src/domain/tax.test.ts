@@ -15,4 +15,9 @@ describe('tax', () => {
     expect(taxCents(10_000, 'US-CA')).toBe(725);
     expect(taxCents(999, 'US-CA')).toBe(72);
   });
+
+  it('rounds a half cent up rather than dropping it', () => {
+    // 1000 * 725 / 10_000 is exactly 72.5 cents of tax.
+    expect(taxCents(1_000, 'US-CA')).toBe(73);
+  });
 });
