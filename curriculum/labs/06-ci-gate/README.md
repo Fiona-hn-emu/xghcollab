@@ -26,13 +26,15 @@ trust in CI._
 
 ### 1. Extend `.github/workflows/ci.yml` into the full pipeline
 
-- A **matrix** over the Node versions the substrate supports — but with a
-  **static job name**.
-  GitHub reports a matrix job's check as `<job> (<values>)`, so a matrix leg
-  named `verify` reports `verify (24)`, and the ruleset's required context
-  `verify` then matches nothing: the pull request sits at "Expected — Waiting
-  for status to be reported" forever. Give the job a static `name: verify` and
-  let the matrix vary underneath it.
+- A **matrix** over the Node versions the substrate supports.
+  **The ruleset refers to a check by the name GitHub reports, and a matrix
+  job's check is reported as `<name> (<values>)`.** A job named `verify` over
+  a matrix of Node 24 and Node 25 reports **two** checks — `verify (24)` and
+  `verify (25)` — and a static job name does not fold them into one check
+  called `verify`. So the ruleset's required contexts are those two names. A
+  required context of `verify` matches nothing: the pull request sits at
+  "Expected — Waiting for status to be reported" forever, with nothing wrong
+  with the code.
   **The versions have to be ones the project supports.** `package.json` says
   `engines.node: ">= 24"` and `.npmrc` sets `engine-strict=true`, so a leg
   on an older Node fails `pnpm install` before a single step runs. That is
