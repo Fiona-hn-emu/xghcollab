@@ -6157,7 +6157,7 @@ Tasks:
    by engine, which is why teams run more than one. Write the Semgrep rule in
    task 4 to catch it deterministically, and fix the flaw:
    ```ts
-   const RISKY_PREFIX = /^[=+\-@]/;
+   const RISKY_PREFIX = /^[=+\-@\t\r]/;
    function csvCell(value: string): string {
      const safe = RISKY_PREFIX.test(value) ? `'${value}` : value;
      return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
@@ -6165,6 +6165,12 @@ Tasks:
    ```
    Add a test that fails without the fix — a `customerId` of
    `=cmd|'/c calc'!A1` and one of `Acme, Inc.`.
+   `=`, `+`, `-` and `@` are the characters a spreadsheet evaluates as the
+   start of a formula. A leading **tab** or **carriage return** is a trigger
+   as well: the spreadsheet may skip the whitespace and then evaluate what
+   follows. Guard against all six — the verifier checks every one of them,
+   against values it generates itself, so it cannot be satisfied by a literal
+   you happened to choose.
 2. **Dependabot.** Two different features share the name. Turn on **security
    alerts**:
    `gh api --method PUT repos/$REPO_SLUG/vulnerability-alerts`.
@@ -6343,16 +6349,35 @@ fi
 # executes the same code on every push.
 probe_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
+behaviour_ok=1
+test_ok=1
+behaviour_detail=""
+test_detail=""
+
 # The scratch directory lives inside the repository because vitest resolves
 # "vitest" and the repo's node_modules from the importing file's directory
 # upwards - a directory outside the tree cannot import them. mktemp -d
 # creates it exclusively, so it can never be a pre-planted symlink, and the
 # .gitignore rule keeps a leftover out of a commit.
-probe_dir="$(mktemp -d "${probe_root}/.lab11-verify-XXXXXX" 2>/dev/null)" || probe_dir=""
-behaviour_ok=1
-test_ok=1
-behaviour_detail=""
-test_detail=""
+#
+# If mktemp fails, probe_dir is empty, and every path built from it would be
+# absolute - the next write would land on /src/... instead of inside the
+# repository. So the directory is checked before anything is written, and the
+# probe fails closed.
+probe_dir=""
+probe_ready=0
+if probe_dir="$(mktemp -d "${probe_root}/.lab11-verify-XXXXXX" 2>/dev/null)"; then
+  if [ -n "$probe_dir" ] && [ -d "$probe_dir" ]; then
+    probe_ready=1
+  fi
+fi
+if [ "$probe_ready" -ne 1 ]; then
+  probe_dir=""
+  behaviour_ok=0
+  test_ok=0
+  behaviour_detail="the scratch directory could not be created under ${probe_root}"
+  test_detail="the scratch directory could not be created under ${probe_root}"
+fi
 
 # jq on Windows writes CRLF, and a trailing \r inside a path or a number
 # breaks the lookup that follows. Strip it, the way reset.sh does.
@@ -6363,7 +6388,11 @@ trap cleanup_probe EXIT
 
 # 6a. Mirror main's src/ tree into the scratch directory.
 tree_json="$(api "repos/${REPO_SLUG}/git/trees/main?recursive=1" 2>/dev/null)"
-if [ -z "$tree_json" ]; then
+if [ "$probe_ready" -ne 1 ]; then
+  # Already recorded above. Nothing may be written without a scratch
+  # directory, so the tree is not fetched at all.
+  :
+elif [ -z "$tree_json" ]; then
   behaviour_ok=0; test_ok=0
   behaviour_detail="main's tree could not be read"
   test_detail="main's tree could not be read"
@@ -6375,6 +6404,15 @@ else
   else
     while IFS= read -r src_path; do
       [ -z "$src_path" ] && continue
+      # Only a plain relative path is ever written. The listing is already
+      # filtered to src/, but an absolute path or a parent-directory
+      # component would escape the scratch directory, so both are refused.
+      case "$src_path" in
+        /*) continue ;;
+      esac
+      case "/${src_path}/" in
+        */../*) continue ;;
+      esac
       mkdir -p "$probe_dir/$(dirname "$src_path")"
       api "repos/${REPO_SLUG}/contents/${src_path}?ref=main" --jq '.content' 2>/dev/null \
         | base64 -d > "$probe_dir/${src_path}" 2>/dev/null
@@ -6391,12 +6429,19 @@ fi
 
 if [ "$behaviour_ok" -eq 1 ] && [ "$test_ok" -eq 1 ]; then
   # 6b. A fresh adversarial corpus for every run, so that a fix cannot be
-  # written against four known strings. The four prefixes are the ones the
-  # lab teaches: a spreadsheet treats a cell that begins with =, +, - or @ as
-  # a formula. The bodies are random, so special-casing the exact strings
-  # does not work - only a general prefix guard does.
+  # written against four known strings. The prefixes are the ones the lab
+  # teaches: a spreadsheet treats a cell that begins with =, +, - or @ as a
+  # formula, and a leading tab or CR is a trigger too - the spreadsheet may
+  # skip the whitespace and then evaluate what follows. The bodies are
+  # random, so special-casing the exact strings does not work - only a
+  # general prefix guard does.
+  #
+  # Tab and CR are control bytes, so they cannot be built out of hex and have
+  # to be produced literally. An array, not a word list: a tab is IFS
+  # whitespace and would be split away.
   corpus_json="[]"
-  for prefix in '=' '+' '-' '@'; do
+  prefixes=('=' '+' '-' '@' "$(printf '\t')" "$(printf '\r')")
+  for prefix in "${prefixes[@]}"; do
     body="$(od -An -tx1 -N6 /dev/urandom 2>/dev/null | tr -d ' \n')"
     [ -n "$body" ] || body="$$$(date +%s 2>/dev/null || echo 0)"
     corpus_json="$(jq_lines -n --arg p "${prefix}${body}" --argjson acc "$corpus_json" '$acc + [$p]' 2>/dev/null)"
@@ -6499,7 +6544,7 @@ if (typeof report.exportOrderCsv === 'function') {
 // cross-references the candidate titles against the report, so a case that
 // was skipped or that failed does not count.
 const EMITTERS = new Set(['toCsv', 'exportOrderCsv']);
-const RISKY = /^[=+@-]/;
+const RISKY = /^[=+\-@\t\r]/;
 
 const riskyLiteral = (node: ts.Node): boolean => {
   if (ts.isStringLiteral(node)) return RISKY.test(node.text);
@@ -6584,7 +6629,7 @@ describe('the CSV export neutralises formula-leading values', () => {
           expect(
             cell,
             `${name} emitted an unquoted formula cell: ${cell}`,
-          ).not.toMatch(/^[=+\-@]/);
+          ).not.toMatch(/^[=+\-@\t\r]/);
         }
       });
     }
@@ -6646,7 +6691,7 @@ if [ "$behaviour_ok" -eq 1 ]; then
   ok "the CSV export neutralises formula-leading values"
 else
   bad "the CSV export neutralises formula-leading values" \
-      "no cell begins with =, +, - or @, and a row keeps its 7 columns" \
+      "no cell begins with =, +, -, @, a tab or a CR, and a row keeps its 7 columns" \
       "(${behaviour_detail:-the probe did not run})"
 fi
 
@@ -6904,8 +6949,15 @@ created, and deleted in Phase 7.
 State plainly what will happen: a **second** GitHub organization named
 `$REHEARSAL_ORG` (your handle plus `-rehearsal`) will be created under your
 account; four repositories inside it will be created and made public; three
-teams will be created; and the organization will be deleted in Phase 7, which
-destroys its history permanently. Ask for explicit confirmation.
+teams will be created; the teammate account will be **invited** to that
+organization and given `push` on the lab repository through `team-core` and
+`triage` on `web-app` through `team-web`; and the organization will be
+deleted in Phase 7, which destroys its history permanently. Ask for explicit
+confirmation.
+
+Nothing in the learner's own organization is touched, and nothing is pushed
+to the learner's `main`. The rehearsal repository is created empty, so the
+kit's first push into it is a new branch rather than a rewrite.
 
 - [ ] **Step 2: The user creates the teammate account**
 
@@ -6952,6 +7004,18 @@ Expected: your rehearsal organization login.
 
 - [ ] **Step 4: Mirror the repositories, the teams and the membership**
 
+The rehearsal organization has to look like a provisioned learner environment,
+not like an empty organization with some repositories in it. `curriculum/setup.md`
+is the runbook a learner follows in Lab 00; the rehearsal performs the same
+steps up front, so that Labs 00–12 all run against a real environment.
+
+Every command below names `${REHEARSAL_ORG}` explicitly rather than
+`${REPO_SLUG}`. The tier switch has not happened yet — it happens in the
+rehearsal clone, in Step 6 — so in this shell `REPO_SLUG` still names the
+learner's organization.
+
+**4a. The four repositories.**
+
 ```bash
 # The kit repository is created EMPTY, without --add-readme. --add-readme
 # seeds main with a README commit whose root is unrelated to the kit's
@@ -6965,19 +7029,55 @@ gh repo create "${REHEARSAL_ORG}/xghcollab"   --public
 gh repo create "${REHEARSAL_ORG}/platform-api" --public --add-readme
 gh repo create "${REHEARSAL_ORG}/shared-lib"   --public --add-readme
 gh repo create "${REHEARSAL_ORG}/web-app"      --public --add-readme
+```
 
+**4b. The three teams.**
+
+```bash
 gh api --method POST "orgs/${REHEARSAL_ORG}/teams" -f name=team-core \
   -f description='Core money logic' -f privacy=closed
 gh api --method POST "orgs/${REHEARSAL_ORG}/teams" -f name=team-platform \
   -f description='Platform and APIs' -f privacy=closed
 gh api --method POST "orgs/${REHEARSAL_ORG}/teams" -f name=team-web \
   -f description='Web clients' -f privacy=closed
-
-gh api --method PUT "orgs/${REHEARSAL_ORG}/memberships/${TEACHME}" --jq .state
 ```
 
-Verify every object you created — a rehearsal that silently failed to create
-its organization would still report success otherwise:
+**4c. The membership — the organization first, then the teams.**
+
+This is `curriculum/setup.md` §2.3 and §2.4. The organization membership is
+an invitation first: it becomes `active` only when the teammate accepts it in
+the browser. A team membership cannot become `active` while the organization
+membership is still `pending`, so **the teammate accepts the invitation
+before the four team commands run** — otherwise they all stay `pending` and
+Lab 00's verifier fails on a team membership that is correct on paper.
+
+```bash
+gh api --method PUT "orgs/${REHEARSAL_ORG}/memberships/${TEACHME}" --jq .state
+
+# The topology is deliberately asymmetric. That asymmetry is what Lab 00's
+# least-privilege drill and Lab 12's offboarding drill operate on.
+gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-core/memberships/${GITHUB_USER}"
+gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-core/memberships/${TEACHME}"
+gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-platform/memberships/${GITHUB_USER}"
+gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-web/memberships/${TEACHME}"
+```
+
+**4d. What the teams may do — `curriculum/setup.md` §4 and §4.1.**
+
+This is the step a rehearsal that stops one command short of will fail on.
+Lab 05 restricts pushes to `team-platform`, Lab 07 asks `team-core` for
+review, and Lab 10 needs the teammate to work in `web-app` without being able
+to push to it. A team with no access to any repository is a team that cannot
+be asked to review anything.
+
+```bash
+gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-core/repos/${REHEARSAL_ORG}/xghcollab" -f permission=push
+gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-platform/repos/${REHEARSAL_ORG}/xghcollab" -f permission=push
+gh api --method PUT "orgs/${REHEARSAL_ORG}/teams/team-web/repos/${REHEARSAL_ORG}/web-app" -f permission=triage
+```
+
+**Verify every object you created** — a rehearsal that silently failed to
+create its organization would still report success otherwise:
 
 ```bash
 gh api "orgs/${REHEARSAL_ORG}" --jq .login
@@ -6989,12 +7089,27 @@ for t in team-core team-platform team-web; do
   printf '%-14s ' "$t"
   gh api "orgs/${REHEARSAL_ORG}/teams/${t}" --jq .slug
 done
+for u in "${GITHUB_USER}" "${TEACHME}"; do
+  printf '%-16s ' "$u"
+  gh api "orgs/${REHEARSAL_ORG}/memberships/${u}" --jq .state 2>/dev/null || echo "not a member"
+done
+for t in team-core team-platform team-web; do
+  for u in "${GITHUB_USER}" "${TEACHME}"; do
+    printf '%-14s %-16s ' "$t" "$u"
+    gh api "orgs/${REHEARSAL_ORG}/teams/${t}/memberships/${u}" --jq .state 2>/dev/null || echo "-"
+  done
+done
 ```
 
-Expected: four repository names, three team slugs, and your organization login.
+Expected: four repository names, three team slugs, your organization login,
+`active` for both organization members, and `active` for the four team
+memberships in the table above with `-` for the other two pairs.
 
-The teammate must accept the organization invitation before their membership
-becomes `active` — the same rule as `curriculum/setup.md` §2.3.
+> Read the organization membership from `/memberships/{user}`, not
+> `/members/{user}`. The first returns the membership object, so `.state` and
+> `.role` are readable. The second answers `204 No Content` with an empty
+> body for a member, so `.state` from it is always nothing — the two paths
+> sit one word apart and the failure is silent.
 
 - [ ] **Step 5: Push the kit into the rehearsal repository**
 
@@ -7020,6 +7135,33 @@ git push rehearsal HEAD:main
 > clone ends up without `curriculum/scripts/env.sh`, without the labs and
 > without `verify-all.sh`.
 
+**5b. Enable the repository features the labs use — `curriculum/setup.md` §5.**
+
+This comes after the push on purpose. Both features need a default branch:
+the dependency graph that `vulnerability-alerts` switches on is computed from
+the repository's committed manifest, so on an empty repository the request is
+rejected.
+
+```bash
+# Discussions (Lab 02)
+gh api --method PATCH "repos/${REHEARSAL_ORG}/xghcollab" -F has_discussions=true
+
+# Dependabot security alerts (Lab 11). This enables the vulnerability-alerts
+# feed only - Dependabot's *version update* pull requests come from
+# .github/dependabot.yml, which the kit already contains.
+gh api --method PUT "repos/${REHEARSAL_ORG}/xghcollab/vulnerability-alerts"
+```
+
+Verify both:
+
+```bash
+gh api "repos/${REHEARSAL_ORG}/xghcollab" --jq '.has_discussions'
+gh api "repos/${REHEARSAL_ORG}/xghcollab/vulnerability-alerts" --silent && echo "vulnerability alerts on"
+```
+
+Expected: `true`, and the echo.
+
+
 - [ ] **Step 6: Rehearse each lab in a separate clone**
 
 The rehearsal runs in its own working tree, so the learner's checkout is never
@@ -7042,9 +7184,16 @@ or its sibling repositories. Overriding `REPO_SLUG` alone does not: the
 sibling repositories derive from `ORG`, and `ORG_LOGIN` would still name the
 learner's organization.
 
-For labs 01 through 12, in order, run the lab's tasks as described, then run
+For labs 00 through 12, in order, run the lab's tasks as described, then run
 that lab's `verify.sh`. **Any FAIL is a kit defect**: fix the kit in the
 learner's repository, push it to the rehearsal repository, and re-run the lab.
+
+> "Any FAIL is a kit defect" has one exception, and the exception is the
+> point of the rehearsal: a failure can also be a **stale environment** — a
+> missing team grant, a feature that was never enabled, an artifact that was
+> written locally and never pushed. Before changing the kit, check which of
+> the two it is. See "One rule for a failing assertion" in the Execution
+> Notes at the end of this plan.
 
 ```bash
 # from the learner's clone:
@@ -7055,6 +7204,39 @@ git pull origin main
 
 Record every defect in a list. The goal is zero failures.
 
+**Lab 00 is included, and it is not the whole of `curriculum/setup.md`.** Step
+4 already performed the organization-side of the runbook — the organization,
+the three teams, the memberships, the team grants and the repository features
+— because those are one-time acts that the rehearsal cannot do twice without
+orphaning objects. What remains for Lab 00 is the work that lands in the
+repository:
+
+```bash
+# 1. Personalise the issue template (setup.md §6). The placeholder has to
+#    name the rehearsal organization, not the learner's.
+sed -i.bak "s|{{ORG_LOGIN}}|$ORG_LOGIN|g" .github/ISSUE_TEMPLATE/config.yml
+rm -f .github/ISSUE_TEMPLATE/config.yml.bak
+
+# 2. The least-privilege drill (setup.md §4.1). Run the four attempts as the
+#    teammate, by passing the teammate's token rather than switching
+#    accounts - and record what each permission level could and could not do.
+export GH_TOKEN="$(gh auth token --user "$TEACHME")"
+# ... run the drill ...
+unset GH_TOKEN
+
+# 3. Write the onboarding guide (Lab 00 task 3) and push it. The verifier
+#    reads it through the contents API, so a local file that was never
+#    pushed does not count.
+git add .github/ISSUE_TEMPLATE/config.yml docs/onboarding/01-first-week.md
+git commit -m "docs: personalise the template and add the onboarding guide"
+git push origin main
+```
+
+> The onboarding guide is the one artefact the rehearsal writes on the
+> learner's behalf. It is a stand-in: the point being rehearsed is that the
+> file reaches `main` and carries the provenance footer, not that a rehearsal
+> bot writes good onboarding prose.
+
 - [ ] **Step 7: Verify the whole chain**
 
 In the rehearsal clone:
@@ -7064,6 +7246,19 @@ XGH_TIER=rehearsal bash curriculum/labs/verify-all.sh
 ```
 
 Expected: every lab reports PASS.
+
+> `verify-all.sh` walks every `NN-*` directory, so it runs **Lab 00 as well**,
+> whether or not Step 6 rehearsed it. That is why Step 4 mirrors the whole
+> organization and Step 6 produces the two repository-side artefacts Lab 00
+> checks: the personalised issue template and the onboarding guide. A
+> rehearsal that stops one command short of this fails on Lab 00 and mistakes
+> a provisioning gap for a kit defect.
+>
+> The script exits non-zero if any lab failed, so `&&` chains are safe:
+>
+> ```bash
+> XGH_TIER=rehearsal bash curriculum/labs/verify-all.sh && echo "the whole chain passes"
+> ```
 
 - [ ] **Step 8: Record the rehearsal's results**
 
