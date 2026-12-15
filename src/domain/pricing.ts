@@ -32,3 +32,9 @@ export function priceOrder(
     totalCents: taxableCents + tax,
   };
 }
+
+// A named export so the pricing rules can be read at a glance and quoted
+// in a review. Lab 07 is about who reviews this file, not about what it
+// does - but the change is real, so the review has something to be about.
+export const PRICING_NOTES =
+  'Subtotal, then discount, then tax on the discounted amount, then total.';
