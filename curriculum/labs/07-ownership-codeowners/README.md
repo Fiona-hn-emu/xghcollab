@@ -183,24 +183,20 @@ _independence of review_.
 > if: github.event_name != 'push'
 > ```
 >
-> Two details follow from it.
+> One detail follows from it. The job that checks the branch name cannot read
+> `github.head_ref` on a `pull_request_review` event — that context is only
+> filled for `pull_request` — so it takes the name from the payload instead:
 >
-> - The job that checks the branch name cannot read `github.head_ref` on a
->   `pull_request_review` event — that context is only filled for
->   `pull_request` — so it takes the name from the payload instead:
+> ```yaml
+> env:
+>   GITHUB_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+> ```
 >
->   ```yaml
->   env:
->     GITHUB_HEAD_REF: ${{ github.event.pull_request.head.ref }}
->   ```
->
-> - The jobs that have nothing to do with the review should not re-run on it.
->   A job skipped by an `if:` still reports a check, so a required context
->   stays satisfied; a job that re-runs spends a runner on every review:
->
->   ```yaml
->   if: github.event_name != 'pull_request_review'
->   ```
+> The pipeline runs again as well. That is wasteful, and a real project would
+> give the gate a workflow of its own so the expensive part is not repeated
+> on every review. It is also simple, and it is correct: every check the
+> merge gate names is reported again, so none of them is left over from a run
+> that happened before the review.
 
 ### 5. Also enforce a branch naming convention
 
