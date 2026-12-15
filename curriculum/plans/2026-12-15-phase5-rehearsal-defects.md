@@ -17,13 +17,13 @@ teaching was wrong) or **recorded** (the rehearsal could not get past it).
 | 03  | 12/12     | iteration board                               |
 | 04  | 4/4       | code review                                   |
 | 05  | 12/12     | branch rules                                  |
-| 06  | 10/10     | CI as the gate                                |
+| 06  | 9/10      | CI as the gate — the Semgrep container fails on the runner |
 | 07  | 7/7       | ownership                                     |
 | 08  | 8/8       | release environments                          |
 | 09  | 6/6       | hotfix path                                   |
 | 10  | 5/5       | InnerSource reuse                             |
-| 11  | 10/11     | supply chain — see defect 20                  |
-| 12  | see below | governance drill                              |
+| 11  | 10/11     | supply chain — the push-protection check reads the wrong field |
+| 12  | 11/11     | governance drill                              |
 
 ## Defects that made a lab impossible to complete
 
