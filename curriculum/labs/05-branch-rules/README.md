@@ -39,15 +39,21 @@ the build. Make that impossible._
     {
       "type": "pull_request",
       "parameters": {
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": true,
         "required_approving_review_count": 1,
-        "required_review_thread_resolution": true,
-        "require_last_push_approval": true
+        "required_review_thread_resolution": true
       }
     },
     {
       "type": "required_status_checks",
       "parameters": {
-        "required_status_checks": [{ "context": "verify" }, { "context": "pr-title" }]
+        "required_status_checks": [
+          { "context": "verify" },
+          { "context": "pr-title" }
+        ],
+        "strict_required_status_checks_policy": false
       }
     },
     {
@@ -69,9 +75,27 @@ Version it in git: the policy is reviewable like any other artifact. Apply it:
 gh api --method POST repos/$REPO_SLUG/rulesets --input .github/rulesets/main.json
 ```
 
-If the API rejects `required_review_thread_resolution` or
-`require_last_push_approval`, remove that one key and note the rejection in
-your runbook — API shapes change.
+> **The rule shapes are exact, and the API says so only in a union error.**
+> If the API rejects the file with
+> `Invalid property /rules/N: data matches no possible input`, the shape of
+> rule `N` is wrong — GitHub matches the whole rule against a union of
+> possible shapes, and a union failure names no field. Check it against the
+> schema in the REST documentation for "Create a repository ruleset":
+>
+> - the `pull_request` rule requires **all five** of
+>   `dismiss_stale_reviews_on_push`, `require_code_owner_review`,
+>   `require_last_push_approval`, `required_approving_review_count` and
+>   `required_review_thread_resolution`. The last three are the ones people
+>   remember; the first two are the ones that are easy to leave out.
+> - `required_status_checks` requires `required_status_checks` **and**
+>   `strict_required_status_checks_policy`.
+> - `allowed_merge_methods`, if you use it, is an **array**
+>   (`["merge", "squash", "rebase"]`), not a pipe-separated string.
+> - An `integration_id` on a required check is optional. Omit it. A `null`
+>   is not an integer, and passing one is rejected.
+>
+> The API's message tells you the shape is wrong, not which key is missing.
+> The documentation is the only place the shape is written down.
 
 ### 2. Test each wall
 
@@ -129,8 +153,26 @@ do this. The org transfer in Lab 00 is what unlocked it.
 
 ### 4. Bypass lists
 
-Add the teammate (`$TEACHME`) to the `main` ruleset's `bypass_actors`, then
-exercise the bypass.
+Add a bypass actor to the `main` ruleset's `bypass_actors`, then exercise the
+bypass.
+
+**A bypass actor cannot be a person.** GitHub accepts a repository role, an
+organization admin, a **team**, or an app — and nothing else. Putting a
+user's id in `bypass_actors` is rejected with `Invalid bypass actor`. So the
+way to give one person a bypass is to give it to the **team they are in**:
+
+```bash
+TEAM_ID="$(gh api "orgs/${REHEARSAL_ORG}/teams/${TEAM_CORE}" --jq .id)"
+gh api "repos/${REPO_SLUG}/rulesets/<ruleset-id>" > /tmp/ruleset.json
+jq --argjson id "$TEAM_ID" \
+  '.bypass_actors = [{"actor_id": $id, "actor_type": "Team"}]' /tmp/ruleset.json \
+  > /tmp/ruleset-with-bypass.json
+gh api --method PUT "repos/${REPO_SLUG}/rulesets/<ruleset-id>" \
+  --input /tmp/ruleset-with-bypass.json
+```
+
+Put the team in, not the person — and keep the team small enough that "the
+team can bypass" is still a meaningful statement about who can.
 
 Note the docs rule: _actors may only be added to bypass lists when the
 repository belongs to an organization_. Again, only possible because the repo is

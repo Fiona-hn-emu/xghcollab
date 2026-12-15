@@ -7,10 +7,22 @@ source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
-rulesets="$(api "repos/${REPO_SLUG}/rulesets")"
+# The LIST endpoint is a summary: it returns each ruleset's id, name and
+# target, and nothing else. `conditions`, `rules` and `bypass_actors` are
+# only on the single-ruleset endpoint, so every ruleset has to be fetched on
+# its own before any of it can be asserted on.
+ruleset_ids="$(api "repos/${REPO_SLUG}/rulesets" | jq_lines -r '.[].id')"
+ruleset_dump="$(mktemp)"
+trap 'rm -f "$ruleset_dump"' EXIT
+: > "$ruleset_dump"
+for id in $ruleset_ids; do
+  api "repos/${REPO_SLUG}/rulesets/${id}" >> "$ruleset_dump"
+  printf '\n' >> "$ruleset_dump"
+done
+rulesets="$(jq -s '.' "$ruleset_dump")"
 
 main_targets="$(printf '%s' "$rulesets" | jq -r '[.[] | select(.target == "branch") | select((.conditions.ref_name.include // []) | any(. == "refs/heads/main" or . == "~DEFAULT_BRANCH"))] | length' 2>/dev/null)"
-hotfix_targets="$(printf '%s' "$rulesets" | jq -r '[.[] | select(.target == "branch") | select((.conditions.ref_name.include // []) | any(. == "hotfix/**"))] | length' 2>/dev/null)"
+hotfix_targets="$(printf '%s' "$rulesets" | jq -r '[.[] | select(.target == "branch") | select((.conditions.ref_name.include // []) | any(. == "hotfix/**" or . == "refs/heads/hotfix/**"))] | length' 2>/dev/null)"
 if [ "${main_targets:-0}" -ge 1 ] && [ "${hotfix_targets:-0}" -ge 1 ]; then
   ok "a ruleset targets the default branch and one targets hotfix/**"
 else
