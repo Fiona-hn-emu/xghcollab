@@ -7,6 +7,48 @@
 VERIFY_PASSED=0
 VERIFY_FAILED=0
 
+# gh — the GitHub CLI, with one retry for a dropped connection.
+#
+# The network to api.github.com drops connections at random, and a dropped
+# call is indistinguishable from "the thing is not there" once the error
+# output is discarded: a verifier that asked whether a file exists reports a
+# missing file that is really a missing connection, and a failing assertion
+# sends the reader looking in the wrong place.
+#
+# So this wrapper distinguishes the two. An HTTP answer — including a 404,
+# which is how "it is not there" is expressed — is an answer, and is returned
+# at once. Only a transport failure, where the command never reached an HTTP
+# response, is retried. A 429 and a 5xx are retried too: both mean "not
+# now", and the answer they will give a moment later is a better one.
+#
+# Verifiers call `gh api ...` directly and through their own `api()`
+# helper, so the retry has to live on the command rather than on one helper.
+gh() {
+  local attempt out err status
+  for attempt in 1 2 3 4 5; do
+    err="$(mktemp)"
+    out="$(command gh "$@" 2>"$err")"
+    status=$?
+    if [ "$status" -eq 0 ]; then
+      rm -f "$err"
+      printf '%s\n' "$out"
+      return 0
+    fi
+    if grep -qE 'HTTP (429|5[0-9][0-9])' "$err"; then
+      : # retried below
+    elif grep -q 'HTTP' "$err"; then
+      printf '%s\n' "$out"
+      cat "$err" >&2
+      rm -f "$err"
+      return 1
+    fi
+    rm -f "$err"
+    [ "$attempt" -lt 5 ] && sleep $((attempt * 2))
+  done
+  command gh "$@"
+  return 1
+}
+
 # jq_lines <jq arguments...> — jq with CRLF line endings removed.
 #
 # The jq binary for Windows writes its output with CRLF endings, because
