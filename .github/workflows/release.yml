@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which environment to deploy to'
+        type: choice
+        options:
+          - staging
+          - production
+        default: staging
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - name: Package
+        run: tar --exclude=node_modules --exclude=.git --exclude=coverage -czf "$RUNNER_TEMP/orders-api.tgz" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orders-api
+          path: ${{ runner.temp }}/orders-api.tgz
+
+  # Staging is the automatic path: a merge to main ships here.
+  deploy-staging:
+    name: deploy-staging
+    needs: build
+    if: github.event_name == 'push' || inputs.target == 'staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: orders-api
+      - name: Record the deployment
+        run: ls -l orders-api.tgz
+
+  # Production is the human path: the environment's reviewer rule stops the
+  # job until somebody says yes.
+  deploy-production:
+    name: deploy-production
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'production'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: orders-api
+      - name: Record the deployment
+        run: ls -l orders-api.tgz

@@ -10,12 +10,18 @@
 # branch, and the kit's own branches are lab/NN-slug. A pattern that rejects
 # them rejects the curriculum's own branches.
 #
-# Reads: GITHUB_HEAD_REF.
+# Reads: PR_HEAD_REF.
+#
+# PR_HEAD_REF, not GITHUB_HEAD_REF. The GITHUB_* namespace belongs to
+# GitHub: GITHUB_HEAD_REF is one of its own variables, it is filled for a
+# pull_request event and empty for a pull_request_review event, and a step
+# cannot replace one of them. A variable of our own is the only one the job
+# can set on both.
 set -uo pipefail
 
-BRANCH="${GITHUB_HEAD_REF:-}"
+BRANCH="${PR_HEAD_REF:-}"
 if [ -z "$BRANCH" ]; then
-  printf 'check-branch-name: GITHUB_HEAD_REF must be set\n' >&2
+  printf 'check-branch-name: PR_HEAD_REF must be set\n' >&2
   exit 2
 fi
 
