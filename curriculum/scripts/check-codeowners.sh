@@ -11,6 +11,9 @@
 # top of it.
 #
 # Reads: GITHUB_REPOSITORY, PR_NUMBER, PR_AUTHOR, GITHUB_BASE_REF.
+#        ORG_TOKEN is optional and only used for the team-membership call:
+#        GITHUB_TOKEN is scoped to this repository and answers 404 for the
+#        organization, so the team call needs a token with read:org.
 set -uo pipefail
 
 REPO="${GITHUB_REPOSITORY:-}"
@@ -108,7 +111,14 @@ for owner in $owners; do
   case "$owner" in
     @*/team-*)
       team="${owner#@*/}"
-      members="$(gh api "orgs/${ORG}/teams/${team}/members" --jq '.[].login' 2>/dev/null)"
+      # The team call is the one call the repository-scoped token cannot
+      # make, so it runs with ORG_TOKEN. The failure is reported rather than
+      # swallowed: an empty member list reads as "nobody approved", and that
+      # hides a broken gate behind a plausible message.
+      if ! members="$(GH_TOKEN="${ORG_TOKEN:-$GH_TOKEN}" gh api "orgs/${ORG}/teams/${team}/members" --jq '.[].login')"; then
+        printf 'check-codeowners: could not read the members of %s — the job needs a token with read:org (ORG_TOKEN)\n' "$team" >&2
+        exit 2
+      fi
       ;;
     @*)
       members="${owner#@}"

@@ -146,27 +146,14 @@ jobs:
       - name: An owner who is not the author must have approved
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The built-in token is scoped to this repository and answers 404
+          # for the organization, so the one team call needs a token that can
+          # read it. `gh auth token | gh secret set ORG_TOKEN` sets this.
+          ORG_TOKEN: ${{ secrets.ORG_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           ORG_LOGIN: ${{ github.repository_owner }}
         run: bash curriculum/scripts/check-codeowners.sh
-      - name: probe
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set +e
-          for u in \
-            "orgs/lemonheadhs-rehearsal/teams/team-core/members" \
-            "repos/lemonheadhs-rehearsal/xghcollab/teams" \
-            "repos/lemonheadhs-rehearsal/xghcollab/collaborators" \
-            "orgs/lemonheadhs-rehearsal/members" \
-            "orgs/lemonheadhs-rehearsal/teams/team-core/members/lemonheadhs-mate"; do
-            printf '\n== %s (with token) ==\n' "$u"
-            gh api "$u" --jq '.[].login // .[].slug // .login' 2>&1 | head -6
-            printf -- '== %s (no token) ==\n' "$u"
-            GH_TOKEN= GH_GITHUB_TOKEN= gh api "$u" --jq '.[].login // .[].slug // .login' 2>&1 | head -6
-          done
 
   branch-name:
     name: branch-name
