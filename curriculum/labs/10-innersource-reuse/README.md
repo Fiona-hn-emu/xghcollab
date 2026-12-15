@@ -73,10 +73,23 @@ git push "https://github.com/${REPO_API}.git" "feat/42-export-report:feat/42-exp
 > `orders-api` tree into `platform-api`.
 
 `gh`'s `--head owner:branch` form is documented as unsupported when the owner
-is an organization (cli/cli#10093), and `platform-api` is a sibling repository
-rather than a fork of `web-app`, so that form cannot express this head at all.
-Resolve both repositories by ID and use the mutation, which takes a repository
-ID and is unambiguous:
+is an organization (cli/cli#10093), so that form cannot express this head at
+all. Resolve both repositories by ID and use the mutation, which takes a
+repository ID and is unambiguous.
+
+Two things about the mutation, and both of them cost a rehearsal:
+
+- **The base repository's field is `repositoryId`.** The other one is
+  `headRepositoryId`. There is no `baseRepositoryId`: the API answers
+  _"InputObject 'CreatePullRequestInput' doesn't accept argument
+  'baseRepositoryId'"_.
+- **The head repository has to be a fork of the base repository.** GitHub
+  rejects a cross-repository pull request from a repository that is not: the
+  REST API answers `field head, code invalid`, and the mutation answers
+  _"Something went wrong while executing your query"_ — which is a
+  spectacularly unhelpful error message for a missing fork.
+  `setup.md` §3.1 creates `platform-api` as a fork of `web-app` for exactly
+  this reason.
 
 ```bash
 web_owner="${REPO_WEB_APP%%/*}"; web_name="${REPO_WEB_APP##*/}"
@@ -86,11 +99,11 @@ base_id="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owne
 head_id="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){id}}' \
   -f o="$api_owner" -f n="$api_name" --jq '.data.repository.id')"
 gh api graphql -f query='
-  mutation($base:ID!,$head:ID!,$title:String!){
-    createPullRequest(input:{baseRepositoryId:$base,headRepositoryId:$head,
+  mutation($repositoryId:ID!,$headRepositoryId:ID!,$title:String!){
+    createPullRequest(input:{repositoryId:$repositoryId,headRepositoryId:$headRepositoryId,
                               baseRefName:"main",headRefName:"feat/42-export-report",title:$title}){
       pullRequest{ url } } }' \
-  -f base="$base_id" -f head="$head_id" \
+  -f repositoryId="$base_id" -f headRepositoryId="$head_id" \
   -f title="[Lab 10] Share the tax table across repositories"
 ```
 
@@ -100,8 +113,8 @@ Get the `team-core` reviewer to approve.
 
 Rather than copy-paste, publish the shared code so the consumer installs it.
 
-**This lab requires Option A** — publish `shared-lib` to GitHub Packages (npm)
-and consume it from `web-app` with a version range. (Option B, a pnpm workspace
+**This lab requires Option A** — publish the shared package to GitHub
+Packages (npm) and consume it from `web-app` with a version range. (Option B, a pnpm workspace
 across both repositories, and Option C, a git submodule, are real InnerSource
 patterns and worth a paragraph in the runbook — but the verifier checks for a
 published package, so publish the package.)

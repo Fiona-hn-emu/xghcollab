@@ -2730,9 +2730,16 @@ Expected: `active` for the five pairs in the table above, and `-` for the rest.
 ### 3.1 Create the three sibling repositories
 
 ```bash
-gh repo create "${ORG_LOGIN}/platform-api" --public --add-readme
-gh repo create "${ORG_LOGIN}/shared-lib"   --public --add-readme
 gh repo create "${ORG_LOGIN}/web-app"      --public --add-readme
+gh repo create "${ORG_LOGIN}/shared-lib"   --public --add-readme
+
+# platform-api is a FORK of web-app, and it has to be: a pull request whose
+# head lives in another repository is only possible when that repository is a
+# fork of the repository the pull request targets. GitHub rejects every other
+# cross-repository pull request. Lab 10 needs that pull request, so the
+# topology needs the fork.
+gh api --method POST "repos/${ORG_LOGIN}/web-app/forks" \
+  -f organization="${ORG_LOGIN}" -f name="platform-api" --jq .full_name
 ```
 
 Lab 10 builds a shared tax-table module in `platform-api` and consumes it from
@@ -6187,10 +6194,21 @@ Tasks:
    > repository, and pushing its working copy would publish the entire
    > `orders-api` tree into `platform-api`.
    # gh's `--head owner:branch` form is documented as unsupported when the
-   # owner is an organization (cli/cli#10093), and platform-api is a sibling
-   # repository rather than a fork of web-app, so that form cannot express
+   # owner is an organization (cli/cli#10093), so that form cannot express
    # this head at all. Resolve both repositories by ID and use the mutation,
    # which takes a repository ID and is unambiguous.
+   #
+   # The base repository's field is `repositoryId`; the other one is
+   # `headRepositoryId`. There is no `baseRepositoryId`: the API answers
+   # "InputObject 'CreatePullRequestInput' doesn't accept argument
+   # 'baseRepositoryId'".
+   #
+   # And the head repository has to be a FORK of the base repository. GitHub
+   # rejects a cross-repository pull request from a repository that is not a
+   # fork of the target: the REST API answers `field head, code invalid`,
+   # and the mutation answers "Something went wrong while executing your
+   # query". setup.md section 3.1 creates `platform-api` as a fork of
+   # `web-app` for exactly this reason.
    web_owner="${REPO_WEB_APP%%/*}"; web_name="${REPO_WEB_APP##*/}"
    api_owner="${REPO_API%%/*}";     api_name="${REPO_API##*/}"
    base_id="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){id}}' \
@@ -6198,18 +6216,18 @@ Tasks:
    head_id="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){id}}' \
      -f o="$api_owner" -f n="$api_name" --jq '.data.repository.id')"
    gh api graphql -f query='
-     mutation($base:ID!,$head:ID!,$title:String!){
-       createPullRequest(input:{baseRepositoryId:$base,headRepositoryId:$head,
+     mutation($repositoryId:ID!,$headRepositoryId:ID!,$title:String!){
+       createPullRequest(input:{repositoryId:$repositoryId,headRepositoryId:$headRepositoryId,
                                  baseRefName:"main",headRefName:"feat/42-export-report",title:$title}){
          pullRequest{ url } } }' \
-     -f base="$base_id" -f head="$head_id" \
+     -f repositoryId="$base_id" -f headRepositoryId="$head_id" \
      -f title="[Lab 10] Share the tax table across repositories"
    ```
    Get the `team-core` reviewer to approve.
 4. **Publish for real consumption.** Rather than copy-paste, publish the shared
    code so the consumer installs it.
-   **This lab requires Option A** — publish `shared-lib` to GitHub Packages
-   (npm) and consume it from `web-app` with a version range. (Option B, a
+   **This lab requires Option A** — publish the shared package to GitHub
+   Packages (npm) and consume it from `web-app` with a version range. (Option B, a
    pnpm workspace across both repositories, and Option C, a git submodule,
    are real InnerSource patterns and worth a paragraph in the runbook — but
    the verifier checks for a published package, so publish the package.)

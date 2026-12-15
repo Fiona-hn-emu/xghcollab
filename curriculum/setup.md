@@ -374,9 +374,19 @@ rest.
 ### 3.1 Create the three sibling repositories
 
 ```bash
-gh repo create "${ORG_LOGIN}/platform-api" --public --add-readme
-gh repo create "${ORG_LOGIN}/shared-lib"   --public --add-readme
 gh repo create "${ORG_LOGIN}/web-app"      --public --add-readme
+gh repo create "${ORG_LOGIN}/shared-lib"   --public --add-readme
+
+# platform-api is a FORK of web-app, and it has to be.
+#
+# A pull request whose head lives in another repository is only possible
+# when that repository is a fork of the repository the pull request targets.
+# GitHub rejects every other cross-repository pull request - the REST API
+# answers `field head, code invalid`, and the GraphQL mutation answers
+# "Something went wrong while executing your query". Lab 10 needs that pull
+# request, so the topology needs the fork.
+gh api --method POST "repos/${ORG_LOGIN}/web-app/forks" \
+  -f organization="${ORG_LOGIN}" -f name="platform-api" --jq .full_name
 ```
 
 Lab 10 builds a shared tax-table module in `platform-api` and consumes it from
