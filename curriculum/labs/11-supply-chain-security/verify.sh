@@ -142,13 +142,31 @@ if [ "$behaviour_ok" -eq 1 ] && [ "$test_ok" -eq 1 ]; then
   # and that the row still has its seven columns.
   mkdir -p "$probe_dir/src/application"
   printf '%s\n' "$corpus_json" > "$probe_dir/src/application/lab11-payloads.json"
+
+  # The list of the learner's own test files, so the probe does not have to
+  # glob for them.
+  test_files_json="$(jq_lines -c '[
+      .tree[] | select(.type == "blob") | .path
+      | select(startswith("src/")) | select(endswith(".test.ts"))
+      | ltrimstr("src/")
+    ]' <<< "$tree_json" 2>/dev/null)"
+  [ -n "$test_files_json" ] || test_files_json="[]"
+  printf '%s\n' "$test_files_json" > "$probe_dir/src/application/lab11-testfiles.json"
+
   cat > "$probe_dir/src/application/lab11-verify.test.ts" <<'LAB11_PROBE'
 import { describe, expect, it } from 'vitest';
 import * as report from './exportReport.js';
 import corpus from './lab11-payloads.json';
+import testFiles from './lab11-testfiles.json';
+import ts from 'typescript';
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Order } from '../domain/order.js';
 
 const PAYLOADS = corpus as string[];
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SRC_ROOT = path.join(HERE, '..');
 
 const base = {
   id: 'o-1',
@@ -197,6 +215,77 @@ if (typeof report.toCsv === 'function') emitters.push(['toCsv', report.toCsv]);
 if (typeof report.exportOrderCsv === 'function') {
   emitters.push(['exportOrderCsv', report.exportOrderCsv]);
 }
+
+// Which of the learner's own test cases could catch a regression?
+//
+// A grep cannot answer that: a formula-leading literal in a comment, in a
+// skipped case or in an unrelated string would all satisfy one. So the test
+// sources are parsed with the TypeScript AST, and a candidate is a test case
+// that is active - not it.skip, not it.todo - calls a CSV emitter, and sits
+// in a file that carries a formula-leading literal. The verifier then
+// cross-references the candidate titles against the report, so a case that
+// was skipped or that failed does not count.
+const EMITTERS = new Set(['toCsv', 'exportOrderCsv']);
+const RISKY = /^[=+@-]/;
+
+const riskyLiteral = (node: ts.Node): boolean => {
+  if (ts.isStringLiteral(node)) return RISKY.test(node.text);
+  if (ts.isNoSubstitutionTemplateLiteral(node)) return RISKY.test(node.text);
+  if (ts.isTemplateExpression(node)) return RISKY.test(node.head.text);
+  return false;
+};
+
+const scanTestFile = (file: string): string[] => {
+  const ast = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+
+  // Module-level constants that carry a formula-leading value. A test may
+  // factor its payload into one, so a candidate counts if it uses such a
+  // constant - but a literal that belongs to some other case does not
+  // launder this case into a candidate.
+  const riskyConsts = new Set<string>();
+  const collect = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && node.initializer && riskyLiteral(node.initializer)) {
+      if (ts.isIdentifier(node.name)) riskyConsts.add(node.name.text);
+    }
+    node.forEachChild(collect);
+  };
+  collect(ast);
+
+  const titles: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && node.arguments.length >= 2) {
+      const callee = node.expression;
+      const active = ts.isIdentifier(callee) && (callee.text === 'it' || callee.text === 'test');
+      if (active && ts.isStringLiteral(node.arguments[0])) {
+        let risky = false;
+        let callsEmitter = false;
+        const scan = (n: ts.Node): void => {
+          if (riskyLiteral(n)) risky = true;
+          if (ts.isIdentifier(n) && riskyConsts.has(n.text)) risky = true;
+          if (
+            ts.isCallExpression(n) &&
+            ts.isIdentifier(n.expression) &&
+            EMITTERS.has(n.expression.text)
+          ) {
+            callsEmitter = true;
+          }
+          n.forEachChild(scan);
+        };
+        scan(node.arguments[1]);
+        if (risky && callsEmitter) titles.push(node.arguments[0].text);
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(ast);
+  return titles;
+};
+
+const candidates: string[] = [];
+for (const rel of testFiles as string[]) {
+  candidates.push(...scanTestFile(path.join(SRC_ROOT, rel)));
+}
+writeFileSync(path.join(HERE, 'lab11-formula-tests.json'), JSON.stringify(candidates));
 
 describe('the CSV export neutralises formula-leading values', () => {
   it('exports both CSV emitters', () => {
@@ -261,37 +350,20 @@ LAB11_PROBE
       [ -n "$behaviour_detail" ] || behaviour_detail="the CSV export still emits a formula-leading cell"
       test_detail="the test run failed - see the output below"
     else
-      # The learner's own tests must exist, must have been executed, and must
-      # hold more than the two seeded cases - a fix without a test is half a
-      # fix. The count is of cases that RAN, not of the word "it(" in the
-      # source, so a test file that asserts nothing does not inflate it.
-      learner_cases="$(jq_lines -r '[.testResults[] | select((.name | endswith("lab11-verify.test.ts")) | not) | .assertionResults | length] | add // 0' \
-        "$probe_dir/results.json" 2>/dev/null)"
-      learner_cases="${learner_cases:-0}"
-      if [ "${learner_cases:-0}" -lt 3 ]; then
+      # The learner's own regression test must exist, must be active, must
+      # call a CSV emitter and must have passed. The probe parsed the test
+      # sources with the TypeScript AST and wrote out the titles of the
+      # candidates; a candidate that was skipped, or that failed, is not in
+      # the passed list and does not count.
+      formula_titles="$(jq_lines -c '.' "$probe_dir/src/application/lab11-formula-tests.json" 2>/dev/null || echo '[]')"
+      passed_titles="$(jq_lines -c '[.testResults[] | .assertionResults[] | select(.status == "passed") | .title]' \
+        "$probe_dir/results.json" 2>/dev/null || echo '[]')"
+      matched="$(jq_lines -n --argjson c "$formula_titles" --argjson p "$passed_titles" \
+        '[$c[] | select(. as $t | $p | index($t))] | length' 2>/dev/null || echo 0)"
+      matched="${matched:-0}"
+      if [ "${matched:-0}" -lt 1 ]; then
         test_ok=0
-        test_detail="the learner's tests ran ${learner_cases} case(s); the regression test is missing"
-      fi
-
-      # And the added case has to exercise a formula-leading value, not merely
-      # exist: a case that asserts 1 === 1 would satisfy the count above.
-      # Only the test files that exercise the CSV emitters are considered, so
-      # a string like "@example.com" in an unrelated test cannot satisfy
-      # this. The seeded test file holds no formula-leading literal, so
-      # anything found here was added by the learner.
-      formula_literal=0
-      while IFS= read -r test_file; do
-        [ -z "$test_file" ] && continue
-        grep -qE "toCsv|exportOrderCsv" "$test_file" 2>/dev/null || continue
-        if grep -qE "['\"\`][=+@]|['\"\`]-[A-Za-z]" "$test_file" 2>/dev/null; then
-          formula_literal=1
-        fi
-      done <<EOF
-$(find "$probe_dir/src" -name '*.test.ts' 2>/dev/null)
-EOF
-      if [ "$formula_literal" -eq 0 ]; then
-        test_ok=0
-        test_detail="no test exercises a formula-leading value (=, +, - or @)"
+        test_detail="no active, passing test of the learner's own calls a CSV emitter with a formula-leading value"
       fi
     fi
   fi
