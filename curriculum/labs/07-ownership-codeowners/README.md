@@ -100,7 +100,7 @@ _independence of review_.
 >
 > The script, and the `CODEOWNERS` it reads, come from a commit the pull
 > request cannot reach. The pull request's own number and author still come
-> from the event payload, so the check is still about *this* pull request.
+> from the event payload, so the check is still about _this_ pull request.
 >
 > The same reasoning applies to every gate: a job that runs code from the
 > pull request is running the author's code, not the gate. And every job
