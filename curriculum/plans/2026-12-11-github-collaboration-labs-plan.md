@@ -3300,6 +3300,24 @@ git commit -m "docs: add enterprise feature mapping and toolchain reference"
 VERIFY_PASSED=0
 VERIFY_FAILED=0
 
+# jq_lines <jq arguments...> — jq with CRLF line endings removed.
+#
+# The jq binary for Windows writes its output with CRLF endings, because
+# stdout is in text mode there. Bash's command substitution strips the
+# trailing CRLF, so a SINGLE value looks clean — which is exactly what makes
+# this bug hard to see. Every value before the last keeps its carriage
+# return, and a pull request number with a carriage return in it is not a
+# pull request number: it goes into an API URL, and gh refuses a URL with a
+# control character in it ("invalid control character in URL"). The request
+# then asks for a resource that does not exist, and the assertion reports
+# that nothing was found.
+#
+# Use this wherever jq output is read line by line or iterated. On a platform
+# whose jq writes LF this changes nothing.
+jq_lines() {
+  jq "$@" | tr -d '\r'
+}
+
 if [ -t 1 ]; then
   C_OK=$'\033[32m'; C_BAD=$'\033[31m'; C_OFF=$'\033[0m'
 else
@@ -4949,14 +4967,16 @@ source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
-# Find a merged PR that has both a CHANGES_REQUESTED and an APPROVED review
+# Find a merged PR that has both a CHANGES_REQUESTED and an APPROVED review.
+# jq_lines, because the pull request numbers go into API URLs and jq on
+# Windows writes CRLF - see verify-harness.sh.
 prs="$(api "repos/${REPO_SLUG}/pulls?state=closed&per_page=100" \
-  | jq -r '.[] | select(.merged_at != null) | .number')"
+  | jq_lines -r '.[] | select(.merged_at != null) | .number')"
 
 found_both=""
 found_teammate=""
 for pr in $prs; do
-  states="$(api "repos/${REPO_SLUG}/pulls/${pr}/reviews" | jq -r '.[].state' | sort -u | tr '\n' ',')"
+  states="$(api "repos/${REPO_SLUG}/pulls/${pr}/reviews" | jq_lines -r '.[].state' | sort -u | tr '\n' ',')"
   # Test the two states independently. The states are sorted alphabetically, so
   # the string reads "APPROVED,CHANGES_REQUESTED" — an ordered glob
   # (*CHANGES_REQUESTED*APPROVED*) can never match it.
@@ -5575,7 +5595,7 @@ fi
 
 # 2. A PR touching src/domain/ requested a team-core reviewer
 found=0
-for pr in $(api "repos/${REPO_SLUG}/pulls?state=all&per_page=50" | jq -r '.[].number'); do
+for pr in $(api "repos/${REPO_SLUG}/pulls?state=all&per_page=50" | jq_lines -r '.[].number'); do
   files="$(api "repos/${REPO_SLUG}/pulls/${pr}/files" | jq -r '.[].filename')"
   case "$files" in
     *src/domain/*)
@@ -5947,7 +5967,7 @@ api() { gh api "$@" 2>/dev/null; }
 
 # 1. A merged PR came from a hotfix branch
 hotfix_pr=""
-for pr in $(api "repos/${REPO_SLUG}/pulls?state=closed&per_page=100" | jq -r '.[] | select(.merged_at != null) | .number'); do
+for pr in $(api "repos/${REPO_SLUG}/pulls?state=closed&per_page=100" | jq_lines -r '.[] | select(.merged_at != null) | .number'); do
   head="$(api "repos/${REPO_SLUG}/pulls/${pr}" --jq '.head.ref')"
   case "$head" in
     hotfix/*) hotfix_pr="$pr"; break ;;
@@ -6139,7 +6159,7 @@ api() { gh api "$@" 2>/dev/null; }
 
 # 1. A cross-repository pull request exists
 cross=""
-for pr in $(api "repos/${REPO_WEB_APP}/pulls?state=all&per_page=50" | jq -r '.[].number'); do
+for pr in $(api "repos/${REPO_WEB_APP}/pulls?state=all&per_page=50" | jq_lines -r '.[].number'); do
   head_repo="$(api "repos/${REPO_WEB_APP}/pulls/${pr}" --jq '.head.repo.full_name // ""')"
   if [ "$head_repo" = "$REPO_API" ] || [ "$head_repo" = "$REPO_SHARED" ]; then
     cross="$pr"
@@ -6154,8 +6174,8 @@ else
 fi
 
 # 2. The shared code was published
-# Needs the read:packages scope (`gh auth refresh -s read:packages,write:packages`, which the
-# README's task 4 does before publishing). Without it the API answers 403 and
+# Needs the read:packages scope (`gh auth refresh -s read:packages,write:packages`,
+# which the README's task 4 does before publishing). Without it the API answers 403 and
 # this silently reports 0.
 # The owning account may be an organization or a user account depending on the
 # tier, so try both endpoints.
@@ -6480,9 +6500,8 @@ if [ "$probe_ready" -ne 1 ]; then
   test_detail="the scratch directory could not be created under ${probe_root}"
 fi
 
-# jq on Windows writes CRLF, and a trailing \r inside a path or a number
-# breaks the lookup that follows. Strip it, the way reset.sh does.
-jq_lines() { jq "$@" | tr -d '\r'; }
+# jq_lines comes from verify-harness.sh: on Windows, jq writes CRLF, and a
+# trailing \r inside a path or a number breaks the lookup that follows.
 
 cleanup_probe() { [ -n "$probe_dir" ] && rm -rf -- "$probe_dir" 2>/dev/null; return 0; }
 trap cleanup_probe EXIT

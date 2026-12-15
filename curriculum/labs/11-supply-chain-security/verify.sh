@@ -100,9 +100,8 @@ if [ "$probe_ready" -ne 1 ]; then
   test_detail="the scratch directory could not be created under ${probe_root}"
 fi
 
-# jq on Windows writes CRLF, and a trailing \r inside a path or a number
-# breaks the lookup that follows. Strip it, the way reset.sh does.
-jq_lines() { jq "$@" | tr -d '\r'; }
+# jq_lines comes from verify-harness.sh: on Windows, jq writes CRLF, and a
+# trailing \r inside a path or a number breaks the lookup that follows.
 
 cleanup_probe() { [ -n "$probe_dir" ] && rm -rf -- "$probe_dir" 2>/dev/null; return 0; }
 trap cleanup_probe EXIT
