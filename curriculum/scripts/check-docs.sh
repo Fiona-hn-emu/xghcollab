@@ -12,6 +12,33 @@ LABS_DIR="${REPO_ROOT}/curriculum/labs"
 fail=0
 checked=0
 
+# The gate must fail closed. A missing or emptied docs/ directory would
+# otherwise report "0 problem(s)" and exit 0 — a governance check that
+# inspected nothing is not a passing check. --min-files sets the floor for
+# how many documents must exist for the run to count as a real check.
+MIN_FILES=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --min-files)
+      [ $# -ge 2 ] || { echo "--min-files needs a number" >&2; exit 2; }
+      MIN_FILES="$2"; shift 2 ;;
+    --min-files=*) MIN_FILES="${1#*=}"; shift ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+case "$MIN_FILES" in
+  ''|*[!0-9]*)
+    printf 'NO DOCUMENTS CHECKED  --min-files must be a positive integer, got %s\n' "$MIN_FILES" >&2
+    exit 2 ;;
+esac
+[ "$MIN_FILES" -ge 1 ] || { echo "--min-files must be at least 1" >&2; exit 2; }
+
+if [ ! -d "$DOCS_DIR" ]; then
+  printf 'NO DOCUMENTS CHECKED  %s does not exist\n' "$DOCS_DIR" >&2
+  exit 1
+fi
+
 while IFS= read -r file; do
   checked=$((checked + 1))
   # -m1 takes the FIRST matching footer only. A document may also show the
@@ -35,6 +62,14 @@ while IFS= read -r file; do
     fi
   fi
 done < <(find "$DOCS_DIR" -type f -name '*.md' | sort)
+
+# Fail closed. Zero documents checked is not a passing governance check, and a
+# floor above one stops the gate from being satisfied by emptying docs/.
+if [ "$checked" -lt "$MIN_FILES" ]; then
+  printf 'NO DOCUMENTS CHECKED  %s holds %d .md file(s); at least %d required\n' \
+    "$DOCS_DIR" "$checked" "$MIN_FILES" >&2
+  exit 1
+fi
 
 printf '\nchecked %d file(s), %d problem(s)\n' "$checked" "$fail"
 [[ $fail -eq 0 ]]
