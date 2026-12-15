@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+  pull_request_review:
+    types: [submitted, dismissed]
   push:
     branches: [main]
 
@@ -14,14 +16,11 @@ concurrency:
 
 jobs:
   verify:
-    # A STATIC name, deliberately.
-    #
-    # GitHub reports a matrix job's check as "<job> (<values>)", so a leg
-    # named `verify` reports `verify (24)` — and the ruleset's required
-    # context `verify` then matches nothing. The pull request sits at
-    # "Expected — Waiting for status to be reported" forever, with nothing
-    # wrong with the code. The matrix varies underneath a name that does
-    # not.
+    # The name GitHub reports is "<name> (<values>)": this job's checks are
+    # `verify (24)` and `verify (25)`, and the ruleset's required contexts
+    # are those two names. A required context of `verify` matches nothing,
+    # and the pull request sits at "Expected — Waiting for status to be
+    # reported" forever, with nothing wrong with the code.
     #
     # The matrix is over the Node versions the substrate supports:
     # `engines.node` is ">= 24" and `.npmrc` sets `engine-strict=true`, so
@@ -98,7 +97,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Lint the commit messages
-        if: github.event_name == 'pull_request'
+        # A review event carries the same pull request, so the same range.
+        if: github.event_name != 'push'
         run: >
           pnpm exec commitlint
           --from "${{ github.event.pull_request.base.sha }}"
@@ -121,7 +121,9 @@ jobs:
   codeowner-approval:
     name: codeowner-approval
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    # The approval this job checks arrives AFTER the push, so the job has to
+    # run again when the review lands.
+    if: github.event_name != 'push'
     permissions:
       contents: read
       pull-requests: read
@@ -158,7 +160,7 @@ jobs:
   branch-name:
     name: branch-name
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     permissions:
       contents: read
     steps:
@@ -167,5 +169,6 @@ jobs:
           ref: ${{ github.event.pull_request.base.ref }}
       - name: The branch name follows the convention
         env:
-          GITHUB_HEAD_REF: ${{ github.head_ref }}
+          # `github.head_ref` is empty on a pull_request_review event.
+          GITHUB_HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: bash curriculum/scripts/check-branch-name.sh
