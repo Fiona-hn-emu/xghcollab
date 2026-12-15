@@ -4787,8 +4787,16 @@ done
 iteration_field="$(printf '%s' "$fields_json" | jq -r '.fields[]? | select(.name == "Iteration" and ((.type // "") | test("iteration"; "i"))) | .name' | head -1)"
 check "field 'Iteration' is an iteration field" "Iteration" "${iteration_field:-none}"
 
-estimate_field="$(printf '%s' "$fields_json" | jq -r '.fields[]? | select(.name == "Estimate" and ((.type // "") | test("number"; "i"))) | .name' | head -1)"
-check "field 'Estimate' is a number field" "Estimate" "${estimate_field:-none}"
+# The Estimate field's data type has to come from the GraphQL API.
+# `gh project field-list` reports the CONCRETE type name, and a number field's
+# concrete type is the generic "ProjectV2Field" - it says nothing about the
+# data type. The data type itself is `dataType` on the GraphQL field, and it
+# is what "a number field" actually means.
+estimate_id="$(printf '%s' "$fields_json" | jq -r '.fields[]? | select(.name == "Estimate") | .id' | head -1)"
+estimate_type="$(gh api graphql -f query='
+  query($id:ID!){ node(id:$id){ ... on ProjectV2Field { dataType } } }
+' -F id="${estimate_id}" --jq '.data.node.dataType // "none"' 2>/dev/null || echo none)"
+check "field 'Estimate' is a number field" "NUMBER" "${estimate_type:-none}"
 
 # The single-select field carries the four options: either the built-in
 # "Status" field, edited in the web UI, or a distinctly-named field such as

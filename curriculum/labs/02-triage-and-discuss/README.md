@@ -73,6 +73,26 @@ Create the **RFC** category if the default set does not have one (**Settings →
 Discussions → Categories**), then open a Discussion in it: _"Polling vs SSE
 for export status?"_. Post a reply.
 
+> **The category is a browser step, and it has to be.** GitHub's GraphQL API
+> has no mutation for it — the `Mutation` type offers `createDiscussion`,
+> `addDiscussionComment`, `closeDiscussion` and the rest, but nothing that
+> creates or renames a category. The REST API has no discussion endpoints at
+> all. So a category can only be created where the settings page is.
+>
+> Once it exists, the discussion itself is scriptable:
+>
+> ```bash
+> cat > /tmp/q-categories.graphql <<'EOF'
+> query($owner:String!,$repo:String!){
+>   repository(owner:$owner,name:$repo){
+>     discussionCategories(first:20){ nodes{ id name } }
+>   }
+> }
+> EOF
+> gh api graphql -F query=@/tmp/q-categories.graphql -F owner="$ORG" -F repo="$REPO" \
+>   --jq '.data.repository.discussionCategories.nodes[] | select(.name=="RFC") | .id'
+> ```
+
 Note what you **cannot** do with a discussion: assign it, give it a due date,
 close it. That is not a missing feature — it is the feature. A discussion has
 no owner and no deadline because it is not work; it is a question.
