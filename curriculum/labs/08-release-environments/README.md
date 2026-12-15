@@ -40,7 +40,10 @@ gh api --method PUT repos/$REPO_SLUG/environments/production --input .github/env
 ```
 
 Generate `.github/environments/production.json` with `jq`, so the reviewer id is
-resolved rather than typed by hand:
+resolved rather than typed by hand. The kit ships
+`.github/environments/staging.json`: staging deploys automatically, so it has
+no reviewers and no branch restriction. Production's file is generated,
+because the reviewer it names is you:
 
 ```bash
 TEACHME_ID="$(gh api "users/${TEACHME}" --jq .id)"

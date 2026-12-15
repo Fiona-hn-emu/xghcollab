@@ -5730,7 +5730,7 @@ git commit -m "docs: add Lab 07 - ownership as code"
 
 ### Task 4.9: Lab 08 — Release, gated by a human
 
-**Files:** `curriculum/labs/08-release-environments/{README.md,hints.md,verify.sh}`
+**Files:** `.github/environments/staging.json`, `curriculum/labs/08-release-environments/{README.md,hints.md,verify.sh}`
 
 **Interfaces:**
 - Consumes: `.github/workflows/release.yml` (learner-created), environment APIs
@@ -5753,7 +5753,10 @@ Tasks:
    gh api --method PUT repos/$REPO_SLUG/environments/production --input .github/environments/production.json
    ```
    Generate `.github/environments/production.json` with `jq`, so the reviewer id
-   is resolved rather than typed by hand:
+   is resolved rather than typed by hand. The kit ships
+   `.github/environments/staging.json` — staging deploys automatically, so it
+   has no reviewers and no branch restriction — while production's file is
+   generated, because the reviewer it names is the learner:
    ```bash
    TEACHME_ID="$(gh api "users/${TEACHME}" --jq .id)"
    jq -n --argjson id "$TEACHME_ID" '{
