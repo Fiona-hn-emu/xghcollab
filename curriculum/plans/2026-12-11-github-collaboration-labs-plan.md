@@ -5584,10 +5584,23 @@ Tasks:
    - computes which paths the PR touched, via the files API:
      `gh api repos/$REPO_SLUG/pulls/<n>/files --jq '.[].filename'`.
      (`github.event.pull_request.changed_files` is a *count*, not a list.)
+   - resolves the owning team to the people in it, via the teams API:
+     `gh api orgs/$ORG_LOGIN/teams/<team>/members --jq '.[].login'`.
    - fails unless an approving review came from an owner **who is not the PR author**.
    This is a real production pattern, not a workaround — teams need it even on
    Enterprise, because the platform rule is about *paths*, not about
    *independence of review*.
+   **The team call needs a credential the job's own token does not have.**
+   `GITHUB_TOKEN` is an installation token scoped to a single repository: it
+   reads the pull request, the reviews and the changed files, and it answers
+   404 for the organization — including the team-members endpoint. Team
+   membership is an organization question, so the job needs a token with
+   `read:org`, supplied as a repository secret:
+   `gh auth token | gh secret set ORG_TOKEN` — then `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` and
+   `ORG_TOKEN: ${{ secrets.ORG_TOKEN }}` in the job's environment. Set the
+   secret before opening the pull request, and make a missing secret fail the
+   job loudly: a swallowed error turns an empty member list into "nobody
+   approved", which hides a broken gate behind a plausible message.
    **Check the pull request with the base branch's script, not its own.** If
    the job checks out the pull request and then runs the check script from
    that checkout, an author can edit the script to `exit 0` and wave their
