@@ -5592,12 +5592,15 @@ Tasks:
    the job checks out the pull request and then runs the check script from
    that checkout, an author can edit the script to `exit 0` and wave their
    own change through — the gate would be bypassable by the very pull
-   request it exists to stop. So the job checks out the **base** revision:
-   `ref: ${{ github.event.pull_request.base.sha }}`. The script, and the
+   request it exists to stop. So the job checks out the base **branch**:
+   `ref: ${{ github.event.pull_request.base.ref }}`. The script, and the
    `CODEOWNERS` it reads, come from a commit the pull request cannot reach;
    the pull request's own number and author still come from the event
-   payload. Every gate job should also state its permissions explicitly
-   (`contents: read`, `pull-requests: read`).
+   payload. Use the branch name rather than `base.sha`: the SHA is the base
+   commit recorded when the pull request was last synchronized, it does not
+   follow the base branch, and a reopened pull request re-runs the gate
+   against a stale copy of it. Every gate job should also state its
+   permissions explicitly (`contents: read`, `pull-requests: read`).
 5. **Also enforce a branch naming convention**, with the same technique: a job
    that checks the head branch name matches
    `^(feat|fix|docs|chore|hotfix|lab)/[a-z0-9-]+$`. The `hotfix` and `lab`
