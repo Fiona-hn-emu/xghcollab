@@ -26,12 +26,18 @@ trust in CI._
 
 ### 1. Extend `.github/workflows/ci.yml` into the full pipeline
 
-- A **matrix** over Node 24 and Node 22 — but with a **static job name**.
+- A **matrix** over the Node versions the substrate supports — but with a
+  **static job name**.
   GitHub reports a matrix job's check as `<job> (<values>)`, so a matrix leg
   named `verify` reports `verify (24)`, and the ruleset's required context
   `verify` then matches nothing: the pull request sits at "Expected — Waiting
   for status to be reported" forever. Give the job a static `name: verify` and
   let the matrix vary underneath it.
+  **The versions have to be ones the project supports.** `package.json` says
+  `engines.node: ">= 24"` and `.npmrc` sets `engine-strict=true`, so a leg
+  on an older Node fails `pnpm install` before a single step runs. That is
+  the engine check doing its job, not a CI problem — matrix over the
+  versions the package declares, not over the versions you remember.
 - **Coverage** with the thresholds from `vitest.config.ts`.
 - `pnpm audit --audit-level=high`, tolerating the one advisory the seed plants
   on purpose (GHSA-xvch-5gv4-984h / CVE-2021-44906, `minimist@1.2.5`) — it is
@@ -41,10 +47,27 @@ trust in CI._
   committed file, where a reviewer sees it in the diff, rather than a flag
   buried in this workflow. Every other advisory still fails the gate: add a
   second CVE to that list and the gate goes red again.
-- A secret scan step (`gitleaks` or `trufflesecurity/trufflehog`).
+- A secret scan step.
+  **Run the gitleaks CLI, not the gitleaks _action_.** The action
+  (`gitleaks/gitleaks-action`) now asks for a paid licence key on any
+  organisation-owned repository and fails with
+  `missing gitleaks license. License key is required.` The CLI itself is
+  free, so run it as a pinned container instead:
+  ```yaml
+  - name: Secret scan
+    uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1
+    with:
+      args: dir --no-banner --redact --exit-code 1 .
+  ```
+  Put it **before** `pnpm install`: the scan reads the working tree, and
+  after an install that tree holds `node_modules`, which is thousands of
+  files of other people's code.
 - A **job summary** step using `GITHUB_STEP_SUMMARY`.
 - A **commitlint** step — Lab 01 tells the learner the message "will be
   enforced twice … by commitlint in CI from Lab 06", so CI has to run it.
+  Check the commits in the **push's range** — `--from` the previous commit,
+  `--to` the new one — not the whole branch, or the first commit in the
+  repository's history fails it forever.
 
 Give the jobs stable names — the merge gate refers to them by name.
 
