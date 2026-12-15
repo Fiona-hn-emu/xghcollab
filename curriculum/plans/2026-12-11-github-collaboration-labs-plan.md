@@ -7321,10 +7321,24 @@ learner's repository, push it to the rehearsal repository, and re-run the lab.
 
 ```bash
 # from the learner's clone:
-git push rehearsal HEAD:main
+git push rehearsal HEAD:lab/00-kit-update
 # then, in the rehearsal clone:
-git pull origin main
+git fetch origin lab/00-kit-update
+git merge --no-edit origin/lab/00-kit-update -m "merge: kit update"
+git push origin main
 ```
+
+> **Why not `git push rehearsal HEAD:main` here.** It works until the first
+> lab merges a pull request. Every lab ends in a merged PR, so from Lab 01
+> onwards the rehearsal's `main` carries commits the build branch does not,
+> and pushing the build branch onto it is a non-fast-forward that git
+> rejects. Merging the kit update in the rehearsal clone keeps both
+> histories: the rehearsal's `main` keeps the story of the labs, and the
+> build branch keeps the story of the kit.
+>
+> The branch name `lab/00-kit-update` follows Global Constraint 12 — kit
+> branches are `lab/NN-slug` — and `HEAD` on the left of the refspec keeps
+> the plan free of a hard-coded branch name.
 
 Record every defect in a list. The goal is zero failures.
 
