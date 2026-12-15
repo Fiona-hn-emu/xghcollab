@@ -23,6 +23,25 @@
 # derived from those two, so one switch retargets the whole kit.
 : "${XGH_TIER:=learner}"
 
+# A change of tier has to re-derive every name below, because the tier is
+# what picks them.
+#
+# `:=` on its own cannot do that. It only fills a name that is unset, so
+# once this file has set a name, sourcing it again leaves the old value in
+# place. `export XGH_TIER=rehearsal` followed by a second `source env.sh`
+# would then silently keep targeting the learner environment - and the
+# switch would appear to work, because every command still succeeds, just
+# against the wrong organization.
+#
+# So the tier that was applied last is remembered, and when it changes, the
+# names this file derives are cleared before they are derived again. A
+# caller's own override still works: it is read on the FIRST source in a
+# shell, which is how every documented override is used - one command with
+# the name in front of it, or exported before the first source.
+if [ -n "${_XGH_TIER_APPLIED:-}" ] && [ "${_XGH_TIER_APPLIED}" != "${XGH_TIER}" ]; then
+  unset ORG_LOGIN REPO_SLUG ORG REPO OWNER REPO_API REPO_SHARED REPO_WEB_APP
+fi
+
 # Your own GitHub account, taken from the active `gh` session.
 #
 # This is resolved ONCE per shell and then frozen: the kit always runs as you.
@@ -120,6 +139,14 @@ fi
 export XGH_TIER ORG_LOGIN TEACHME REHEARSAL_ORG
 export REPO_SLUG ORG REPO OWNER TEAM_CORE TEAM_PLATFORM TEAM_WEB LAB_PREFIX
 export PROBE_JSON_DIR
+
+# Remember the tier this file applied, so that a later source with a
+# different tier knows to re-derive the names above. It is exported so
+# that a subshell inherits it: a subshell that sources this file again
+# must be able to tell that the names it inherited are already-derived
+# rather than the caller's.
+_XGH_TIER_APPLIED="${XGH_TIER}"
+export _XGH_TIER_APPLIED
 
 # Where the three org repositories live, for the InnerSource lab.
 : "${REPO_API:=${ORG}/platform-api}"

@@ -75,6 +75,20 @@ the whole kit:
 XGH_TIER=rehearsal bash curriculum/labs/verify-all.sh
 ```
 
+Changing the tier in a shell that has already sourced `env.sh` works too —
+source it again after the change:
+
+```bash
+export XGH_TIER=rehearsal
+source curriculum/scripts/env.sh
+```
+
+`env.sh` remembers the tier it last applied, and re-derives the organization
+and the repository when the tier changes. It has to: `:=` only fills a name
+that is unset, so without that step the second source would keep the first
+one's values and the switch would appear to work — every command would
+succeed, against the wrong organization.
+
 ## 2. Local paths are found, never assumed
 
 Never write an absolute path into a script or a document. Find the repository
