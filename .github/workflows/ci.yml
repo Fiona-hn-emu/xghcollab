@@ -126,7 +126,18 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      # The BASE revision, deliberately.
+      #
+      # A pull request can change the script that checks it. If the job
+      # checked out the pull request and then ran curriculum/scripts/ from
+      # that checkout, an author could edit the check to exit 0 and wave
+      # their own change through - the gate would be bypassable by the very
+      # pull request it is supposed to stop. So the script that does the
+      # checking comes from the base branch, where the pull request cannot
+      # reach it.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
       - name: An owner who is not the author must have approved
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -139,7 +150,12 @@ jobs:
     name: branch-name
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
       - name: The branch name follows the convention
         env:
           GITHUB_HEAD_REF: ${{ github.head_ref }}
