@@ -166,9 +166,123 @@ drill does not say so.
 - Deleting a repository needs the `delete_repo` scope, which the token does
   not have. Renaming a repository does not.
 
+## The second review, 2026-12-16
+
+The rehearsal was declared finished with twenty defects and two failing
+checks. A review of the finished state found six more — four of them in the
+kit, one in the plan, and one in the rehearsal's own environment. They are
+listed here because the second review's lesson is the interesting one: **a
+rehearsal that ends with a red check has not been reviewed, it has been
+stopped.** Two checks were red, and behind them were four more failures
+that nothing had looked at.
+
+**21. The plan still taught two verifiers that had already been fixed.** The
+kit's `verify-harness.sh` and the Lab 07 verifier were both rewritten by
+defect 13 and defect 14, and the plan's copies were never regenerated. So the
+plan still taught the verifier with no transport retry, and the Lab 07 check
+that reads only `requested_reviewers` — the one that can never pass, because
+the request is withdrawn by the very approval the lab is about. *Fixed:* the
+plan's copies are re-synced from the files, and the check that does it now
+works by position rather than by exact substitution, because exact
+substitution can only ever sync forward.
+
+**22. A lab's own pull request failed the lab's own gate.** Lab 09 step 4
+teaches opening a pull request `main` → the sprint branch, and the
+branch-name job the kit teaches accepts only
+`^(feat|fix|docs|chore|hotfix|lab)/[a-z0-9-]+$|^dependabot/.+`. `main`
+matches neither, so the gate is red on the pull request the lab asks the
+learner to open — and the rehearsal's PR sat open for it. *Fixed:* the
+convention is about branches that carry **work**, so the job does not run on
+a pull request whose head is the default branch. A pull request like that can
+only exist if the change is already on the default branch, so there is
+nothing in it for the convention to police.
+
+**23. The required checks were red on the last two labs, and a bypass actor
+hid it.** The `main` ruleset requires `verify (24)`, `verify (25)` and
+`pr-title`, and it has a bypass actor — `team-core`, mode `always`. Lab 11's
+and Lab 12's pull requests both merged with `verify (24)` and `verify (25)`
+**failing**. The bypass is what let them through, which means the rehearsal
+never once exercised the thing the curriculum teaches: a required check that
+blocks the merge. A learner without that bypass would have been stuck.
+
+**24. The organization token the ownership gate needed had been revoked.** The
+`ORG_TOKEN` secret was populated before the teammate's token was refreshed,
+and refreshing a GitHub CLI token issues a new one and revokes the old. The
+code-owner job therefore failed every pull request that touched team-owned
+paths, with `Not Found (HTTP 404)` and a message about the `admin:org` scope
+— a message about the wrong thing, because the token was fine and the copy
+of it in the secret was not. *Fixed:* the secret is set from the current
+token, and the gate is green again.
+
+**25. The Semgrep container never started.** `semgrep/semgrep` ships with **no
+`ENTRYPOINT`** and a `CMD` of `["semgrep", "--help"]`. GitHub's `docker://`
+action passes `args` as the container's *command*, so `args: scan --config
+.semgrep` replaces that command with a bare `scan`, and the container dies
+before semgrep starts:
+
+```
+OCI runtime create failed: runc create failed: unable to start container
+process: error during container init: exec: "scan": executable file not
+found in $PATH
+```
+
+The kit never said how to invoke it, so the learner had to invent one, and
+the obvious one fails. *Fixed:* the lab states the invocation —
+`entrypoint: semgrep`, named and not a path, because the binary is on `$PATH`
+under that name — and says how to recognise an image without one.
+
+**26. The push-protection check read a field that describes a toggle.**
+`.security_and_analysis.secret_scanning_push_protection.status` answers
+`disabled` for a **public** repository whose push protection is
+demonstrably on: the field describes a setting that only exists for a private
+repository with GitHub Advanced Security. A public repository is protected on
+every push and has no toggle to report. No other read-only endpoint
+describes it either — the organization audit log is not available on a free
+plan, and the secret-scanning alerts endpoint answers 404 with "Secret
+scanning is disabled on this repository" while push protection is still
+blocking the push. *Fixed:* the check measures the control instead of
+reading about it. It offers the server a fabricated credential as a **blob**
+— the blob endpoint is where the server decides, so a rejected blob leaves
+nothing behind — and asserts the rejection. The same correction applies to
+the capability probe's row, and to the hint that pointed the learner at the
+misleading field.
+
+**27. The capability probe's CodeQL row read a field that is absent.**
+`.security_and_analysis.code_scanning.status` is not reported at all for a
+public repository, even though the platform runs CodeQL on it. The row read
+it anyway, and would have reported code scanning as unavailable on every
+public repository in the curriculum. *Fixed:* the row asks the code-scanning
+alerts endpoint, which answers.
+
+**28. The learner's own regression test did not typecheck.** The repository's
+`tsconfig.json` sets `noUncheckedIndexedAccess`, so the natural way to read
+the second line of a CSV export — `csv.split('\n')[1]` — is `string |
+undefined` and does not compile. The lab asks for a test and the pipeline the
+learner built in Lab 06 runs `tsc --noEmit`, so the test the lab asks for
+fails the gate the lab itself installed. *Fixed:* the lab says so, and shows
+how to say what you mean instead of asserting it away.
+
+### The lesson the second review adds
+
+Defect 25 was a red step at the top of the pipeline. Because it was red,
+every step below it — `format:check`, `typecheck`, `pnpm test` — never ran.
+Two of them had their own failures, waiting behind it.
+
+**A rehearsal that stops at the first red check has not finished.** The
+thirteenth lab is not the last word on the eleventh, and a green pipeline is
+not a pipeline whose later steps have ever run. The end state of a rehearsal
+has to be a pipeline that is green **all the way down**, with every step
+having reported.
+
 ## What the rehearsal proved
 
 The kit's own gates were broken in three ways that no reading of the kit
 would have found: a gate that ran a stale script, a gate that could not see
 the organization, and a gate that never re-ran when the approval arrived.
 And the lab that teaches the gate was the one that found all three.
+
+The second round added three more of the same shape. A gate that applied its
+rule to the wrong population (the branch-name job, and Lab 09's own pull
+request). A gate whose credential had been revoked underneath it. A gate that
+ran a command the image could not start. Every one of them was found by
+running the thing, and none of them was visible by reading it.
