@@ -6646,6 +6646,24 @@ Tasks:
    ```
    Add a test that fails without the fix — a `customerId` of
    `=cmd|'/c calc'!A1` and one of `Acme, Inc.`.
+   **And the test has to pass `pnpm typecheck`, because the pipeline you
+   built in Lab 06 runs it.** The repository's `tsconfig.json` sets
+   `noUncheckedIndexedAccess`, so `csv.split('\n')[1]` is `string | undefined`,
+   not `string` — and the natural way to read the second line of the export
+   does not compile:
+   ```ts
+   const row = csv.split('\n')[1];
+   const cells = row.split(','); // TS18048: 'row' is possibly 'undefined'
+   ```
+   Say what you mean instead of asserting it away:
+   ```ts
+   const row = csv.split('\n')[1];
+   if (row === undefined) throw new Error('the export emitted no row');
+   const cells = row.split(',');
+   ```
+   A test that does not compile is a broken gate, not a strict one. Run
+   `pnpm typecheck` before you push, so the pull request does not go red on a
+   line you could have caught locally.
    `=`, `+`, `-` and `@` are the characters a spreadsheet evaluates as the
    start of a formula. A leading **tab** or **carriage return** is a trigger
    as well: the spreadsheet may skip the whitespace and then evaluate what
