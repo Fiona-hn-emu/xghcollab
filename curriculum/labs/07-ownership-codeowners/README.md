@@ -177,6 +177,33 @@ _independence of review_.
 >     types: [submitted, dismissed]
 > ```
 >
+> **And the concurrency group has to carry the event name, or the review run
+> cancels the pipeline.** The pipeline you built in Lab 06 groups its runs by
+> `github.ref` and cancels a superseded one, which is right for two pushes to
+> the same branch — they are the same work. A review run is **not** the same
+> work: it exists because the approval landed, and the merge gate is waiting
+> on the pipeline. With one group, the review run cancels the pipeline run,
+> and the ruleset then reads the **cancelled** run for a required context and
+> refuses the merge:
+>
+> ```
+> Repository rule violations found
+>
+> 2 of 3 required status checks are cancelled.
+> ```
+>
+> — even though a later run of the same context passed, and even though the
+> pull request is green in the Checks tab. So the group names the event:
+>
+> ```yaml
+> concurrency:
+>   group: ci-${{ github.event_name }}-${{ github.ref }}
+>   cancel-in-progress: true
+> ```
+>
+> Two pushes are still the same work and still cancel each other: both are
+> `pull_request` events, so they share a group.
+>
 > and the gate job runs on that event too:
 >
 > ```yaml

@@ -2232,7 +2232,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # The event name is part of the group on purpose. A `pull_request` run and
+  # a `pull_request_review` run are not the same work, and a run that cancels
+  # the other leaves the merge gate reading a CANCELLED check - the ruleset
+  # then refuses the pull request with "2 of 3 required status checks are
+  # cancelled", even though a later run of the same context passed.
+  #
+  # Two pushes to the same branch are the same work, and they still cancel
+  # each other: both are `pull_request` events, so they share a group.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -5832,7 +5840,18 @@ Tasks:
    belongs to GitHub: `GITHUB_HEAD_REF` is one of its own variables, empty
    for a review event, and a step cannot replace one of them. The pipeline
    runs again too, so that every check the merge gate names is reported
-   again.
+   again. **And the concurrency group has to carry the event name, or the
+   review run cancels the pipeline.** The pipeline from Lab 06 groups its
+   runs by `github.ref` and cancels a superseded one, which is right for two
+   pushes to the same branch — they are the same work. A review run is **not**
+   the same work: it exists because the approval landed, and the merge gate
+   is waiting on the pipeline. With one group the review run cancels the
+   pipeline run, and the ruleset reads the **cancelled** run for a required
+   context and refuses the merge with "2 of 3 required status checks are
+   cancelled" — even though a later run of the same context passed and the
+   pull request is green in the Checks tab. So the group names the event:
+   `group: ci-${{ github.event_name }}-${{ github.ref }}`. Two pushes still
+   cancel each other: both are `pull_request` events, so they share a group.
 5. **Also enforce a branch naming convention**, with the same technique: a job
    that checks the head branch name matches
    `^(feat|fix|docs|chore|hotfix|lab)/[a-z0-9-]+$|^dependabot/.+`. The `hotfix` and `lab`

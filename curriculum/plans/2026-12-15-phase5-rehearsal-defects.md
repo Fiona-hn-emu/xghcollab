@@ -262,6 +262,27 @@ learner built in Lab 06 runs `tsc --noEmit`, so the test the lab asks for
 fails the gate the lab itself installed. *Fixed:* the lab says so, and shows
 how to say what you mean instead of asserting it away.
 
+**29. The review run cancelled the pipeline, and the merge gate read the
+cancellation.** The workflow listens for `pull_request` and for
+`pull_request_review` — the second so the approval gate runs again when the
+approval lands. The concurrency block grouped its runs by `github.ref` alone,
+with `cancel-in-progress: true`. Both events produce the same `github.ref`,
+so the review run **cancelled** the pipeline run, and the ruleset then read
+the cancelled run for a required context and refused the merge:
+
+```
+Repository rule violations found
+
+2 of 3 required status checks are cancelled.
+```
+
+— while a later run of the same context had passed, and the pull request
+was green in the Checks tab. *Fixed:* the group carries the event name,
+`ci-${{ github.event_name }}-${{ github.ref }}`. Two pushes to the same
+branch are still the same work and still cancel each other; a review is not
+the same work, and it must not cancel the pipeline the merge gate is waiting
+on.
+
 ### The lesson the second review adds
 
 Defect 25 was a red step at the top of the pipeline. Because it was red,

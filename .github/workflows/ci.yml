@@ -9,7 +9,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # The event name is part of the group on purpose. A `pull_request` run and
+  # a `pull_request_review` run are not the same work, and a run that cancels
+  # the other leaves the merge gate reading a CANCELLED check - the ruleset
+  # then refuses the pull request with "2 of 3 required status checks are
+  # cancelled", even though a later run of the same context passed.
+  #
+  # Two pushes to the same branch are the same work, and they still cancel
+  # each other: both are `pull_request` events, so they share a group.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
