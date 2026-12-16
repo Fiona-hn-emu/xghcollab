@@ -243,7 +243,7 @@ if: github.event_name != 'push' && github.event.pull_request.head.ref != github.
 ```
 
 There is no hole in that. A pull request whose head is the default branch can
-only exist if the change is *already on* the default branch, so there is
+only exist if the change is _already on_ the default branch, so there is
 nothing in it for the convention to police.
 
 A gate that applies its rule to every pull request rather than to the ones it
