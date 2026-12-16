@@ -169,6 +169,47 @@ Remove the `console.log` (or, if it must stay, add a `// nosemgrep:ignore`
 with a reason), then wire the rule into `ci.yml` and land the rule and the fix
 in the same pull request, so `main` is green when you are done.
 
+**The Semgrep step needs an `entrypoint`, because the image does not have
+one.** `semgrep/semgrep` ships with no `ENTRYPOINT` and a `CMD` of
+`["semgrep", "--help"]`. GitHub's `docker://` action passes `args` as the
+container's **command**, so `args: scan --config .semgrep` replaces that
+command with a bare `scan` — and the container dies before semgrep has
+started:
+
+```
+OCI runtime create failed: runc create failed: unable to start container
+process: error during container init: exec: "scan": executable file not
+found in $PATH
+```
+
+The image's binary is on `$PATH` under the name `semgrep`, so the entrypoint
+is **named**, not a path — `entrypoint: /semgrep` fails the same way:
+
+```yaml
+- name: Semgrep
+  uses: docker://semgrep/semgrep:1.189.0
+  with:
+    entrypoint: semgrep
+    args: scan --config .semgrep --error --quiet
+```
+
+The gitleaks and osv-scanner steps need no `entrypoint`, because those images
+do have one. An image that has no entrypoint is the unusual case, and it is
+worth knowing how to recognise it — `docker image inspect <image> --format
+'{{json .Config.Entrypoint}}'` answers `null`.
+
+`--error` is what makes a finding fail the step, and `--quiet` keeps the
+output to the findings themselves. The rule fires on the seed's `console.log`
+until you remove it, and the step reports it as blocking:
+
+```
+1 Code Finding
+src/application/exportReport.ts
+  ❯❯❱ semgrep.no-console-in-application
+     ❰❰ Blocking ❱❱
+     console.log must not be used in application code.
+```
+
 ### 6. SBOM and provenance
 
 Generate an SBOM with `syft` and attach it to the release:
