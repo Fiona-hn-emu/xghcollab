@@ -4,10 +4,10 @@ Exports the order list as CSV.
 
 ## Query parameters
 
-| Name | Type | Required | Description |
-| ---- | ---- | ---- | ---- |
-| `placedFrom` | string | no | Include orders placed at or after this ISO-8601 instant. |
-| `placedTo`   | string | no | Include orders placed at or before this ISO-8601 instant. |
+| Name         | Type   | Required | Description                                               |
+| ------------ | ------ | -------- | --------------------------------------------------------- |
+| `placedFrom` | string | no       | Include orders placed at or after this ISO-8601 instant.  |
+| `placedTo`   | string | no       | Include orders placed at or before this ISO-8601 instant. |
 
 Omit both to export every order.
 
