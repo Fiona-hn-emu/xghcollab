@@ -28,17 +28,18 @@ export function toCsv(orders: Order[]): string {
   return [COLUMNS, ...rows].join('\n');
 }
 
-export function exportOrderCsv(orders: Order[], filter?: { placedFrom?: string; placedTo?: string }): string {
-  const filtered = 
+export function exportOrderCsv(
+  orders: Order[],
+  filter?: { placedFrom?: string; placedTo?: string },
+): string {
+  const filtered =
     !filter || (!filter.placedFrom && !filter.placedTo)
       ? orders
-      : orders.filter(o => {
-        return (!filter 
-          ? true
-          : (
+      : orders.filter((o) => {
+          return (
             (filter.placedFrom ? o.placedAt >= filter.placedFrom : true) &&
             (filter.placedTo ? o.placedAt <= filter.placedTo : true)
-          ))
-      })
-  return toCsv(filtered)
+          );
+        });
+  return toCsv(filtered);
 }
