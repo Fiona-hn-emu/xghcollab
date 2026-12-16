@@ -2918,9 +2918,16 @@ file committed to git cannot read a shell variable:
 Substitute it once, now that you know your organization's login:
 
 ```bash
-sed -i.bak "s|{{ORG_LOGIN}}|$ORG_LOGIN|g" .github/ISSUE_TEMPLATE/config.yml
+sed -i.bak -E "s#https://github\.com/[^/]+/xghcollab#https://github.com/${ORG_LOGIN}/xghcollab#g" .github/ISSUE_TEMPLATE/config.yml
 rm .github/ISSUE_TEMPLATE/config.yml.bak
 ```
+
+> The pattern matches **any** organization, not only the placeholder. The
+> template may already name one: a fork of a repository that has been through
+> §6 names the organization it was set up for, and a substitution that only
+> looked for `{{ORG_LOGIN}}` would find nothing and leave the fork pointing
+> at somebody else's organization. The verifier checks the name, so a
+> template that names the wrong organization is caught rather than believed.
 
 > `sed -i.bak`, not `sed -i` — BSD `sed`, the one macOS ships, cannot edit in
 > place without the backup suffix. Delete the `.bak` afterwards.
@@ -4431,6 +4438,13 @@ if [ -n "$template_body" ]; then
   ok "the issue-template config is on main"
   if grep -qF '{{ORG_LOGIN}}' <<< "$template_body"; then
     bad "the issue-template config names your organization" "no {{ORG_LOGIN}} placeholder left" "{{ORG_LOGIN}} still present"
+  elif ! grep -qF "github.com/${ORG}/" <<< "$template_body"; then
+    # The placeholder being gone is not the same as the template naming YOUR
+    # organization. A fork of a repository that has already been set up names
+    # the organization it was set up for, and a check that only looked for
+    # the placeholder would believe it.
+    bad "the issue-template config names your organization" \
+        "a URL naming ${ORG}" "(it does not name ${ORG})"
   else
     ok "the issue-template config names your organization"
   fi

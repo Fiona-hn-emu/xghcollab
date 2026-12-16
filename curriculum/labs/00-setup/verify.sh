@@ -57,6 +57,13 @@ if [ -n "$template_body" ]; then
   ok "the issue-template config is on main"
   if grep -qF '{{ORG_LOGIN}}' <<< "$template_body"; then
     bad "the issue-template config names your organization" "no {{ORG_LOGIN}} placeholder left" "{{ORG_LOGIN}} still present"
+  elif ! grep -qF "github.com/${ORG}/" <<< "$template_body"; then
+    # The placeholder being gone is not the same as the template naming YOUR
+    # organization. A fork of a repository that has already been set up names
+    # the organization it was set up for, and a check that only looked for
+    # the placeholder would believe it.
+    bad "the issue-template config names your organization" \
+        "a URL naming ${ORG}" "(it does not name ${ORG})"
   else
     ok "the issue-template config names your organization"
   fi
