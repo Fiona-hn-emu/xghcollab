@@ -538,6 +538,32 @@ gh api --method PATCH "repos/${REPO_SLUG}" -F has_discussions=true
 gh api --method PUT "repos/${REPO_SLUG}/vulnerability-alerts"
 ```
 
+### 5.1 Create the labels the labs apply
+
+Every lab labels its issue `lab:NN`, and both issue forms in
+`.github/ISSUE_TEMPLATE/` ask for `needs-triage`. GitHub ships neither of
+those: they have to be created, or the first lab stops at "label not found"
+halfway through its second task.
+
+```bash
+for n in 00 01 02 03 04 05 06 07 08 09 10 11 12; do
+  gh label create "lab:${n}" --repo "$REPO_SLUG" \
+    --description "Lab ${n}" --color "0e8a16" 2>/dev/null || true
+done
+
+gh label create "needs-triage" --repo "$REPO_SLUG" \
+  --description "Not yet triaged" --color "ededed" 2>/dev/null || true
+```
+
+`2>/dev/null || true` makes this re-runnable. `gh label create` exits non-zero
+when the label already exists, and a setup step that breaks on the second run
+is a setup step nobody runs twice.
+
+> The `lab:` prefix is not decoration: `LAB_PREFIX` in
+> `curriculum/scripts/env.sh` is `lab:`, and every verifier looks the issue up
+> by that prefix. A lab that labels its issue `lab1` passes the eye and fails
+> the verifier.
+
 ---
 
 ## 6. Personalise the templates

@@ -54,6 +54,17 @@ The label is `enhancement` because `feature` — the name the design spec
 originally used — is **not** one of GitHub's default labels, so it would have
 to be created before it could be applied. `enhancement` ships by default.
 
+`lab:01` does not ship by default either. Setup §5.1 creates it along with the
+other lab labels; if you skipped setup, create it now:
+
+```bash
+gh label create "lab:01" --repo "$REPO_SLUG" \
+  --description "Lab 01" --color "0e8a16" 2>/dev/null || true
+```
+
+`2>/dev/null || true` keeps it re-runnable — `gh label create` exits non-zero
+when the label already exists.
+
 ### 3. Create the branch
 
 ```bash
