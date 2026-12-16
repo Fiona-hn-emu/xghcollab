@@ -90,6 +90,12 @@ ordering rule is.
 If there is no sprint branch yet, create one off `main` first and name it the
 way your team names sprint branches — `feat/…`, as Lab 01 did.
 
+This pull request is a **synchronisation, not a change**: its head is the
+default branch, and Lab 07's branch-name job does not run on it — the
+convention is about branches that carry work. If the job is red here, it is
+judging the wrong population, and the fix is to scope it, not to rename
+anything.
+
 ### 5. Produce the artifacts
 
 Write `docs/runbooks/hotfix.md` and `docs/runbooks/rollback.md`. The hotfix

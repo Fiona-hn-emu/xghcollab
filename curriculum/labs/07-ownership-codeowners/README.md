@@ -229,6 +229,27 @@ segments, an underscore in the first and a dot in the second. A pattern that
 covers only your own branches rejects every version-update pull request, and
 Lab 11 merges one.
 
+**And the job has to be scoped to the branches the convention is about.** The
+convention is about branches that carry **work**. A pull request whose head is
+the repository's default branch is not a change: it is a synchronisation, and
+Lab 09 opens one to bring a hotfix back into a sprint branch. `main` is not a
+name anybody chose for that pull request, so the convention has nothing to say
+about it.
+
+So the job does not run on it:
+
+```yaml
+if: github.event_name != 'push' && github.event.pull_request.head.ref != github.event.repository.default_branch
+```
+
+There is no hole in that. A pull request whose head is the default branch can
+only exist if the change is *already on* the default branch, so there is
+nothing in it for the convention to police.
+
+A gate that applies its rule to every pull request rather than to the ones it
+is about fails the platform's own legitimate operations — the same defect as a
+pattern that rejects `hotfix/…`, and it fails on the lab that comes later.
+
 ### 6. Produce the artifact
 
 Write `docs/runbooks/code-ownership.md`: the map, who to ask, how to request an
