@@ -222,8 +222,21 @@ probe_row rulesets                 "rulesets API (repo level)"        presence  
 probe_row branch-protection        "branch protection"                 capability ""         repo gh api "repos/${REPO_SLUG}/branches/main/protection"
 probe_row environments             "environments (repo level)"         presence   ""         repo gh api "repos/${REPO_SLUG}/environments"
 probe_row actions                  "actions enabled"                   value      "true"     repo gh api "repos/${REPO_SLUG}/actions/permissions" --jq .enabled
-probe_row secret-push-prot         "secret push protection enabled"    value      "enabled"  repo gh api "repos/${REPO_SLUG}" --jq .security_and_analysis.secret_scanning_push_protection.status
-probe_row codeql                   "code scanning enabled"             value      "enabled"  repo gh api "repos/${REPO_SLUG}" --jq .security_and_analysis.code_scanning.status
+# Two rows here measure the WRONG thing if they read the API, and the
+# platform's own answer is the reason.
+#
+# .security_and_analysis.secret_scanning_push_protection.status answers
+# "disabled" for a PUBLIC repository whose push protection is demonstrably
+# on: that field describes a toggle, and the toggle only exists for a
+# private repository with GitHub Advanced Security. So the row measures the
+# control itself, by offering the server a fabricated credential and reading
+# the answer.
+#
+# .security_and_analysis.code_scanning.status is absent altogether for a
+# public repository, even though the platform runs CodeQL on it - the
+# alerts endpoint is the one that answers.
+probe_row secret-push-prot         "secret push protection enabled"    value      "enabled"  repo bash "${SCRIPT_DIR}/check-push-protection.sh" "${REPO_SLUG}"
+probe_row codeql                   "code scanning (public repo)"       capability ""         repo gh api "repos/${REPO_SLUG}/code-scanning/alerts"
 probe_row discussions              "discussions enabled"                value      "true"     repo gh api "repos/${REPO_SLUG}" --jq .has_discussions
 probe_row code-owner-review        "required code-owner review"        capability ""         repo gh api "repos/${REPO_SLUG}/branches/main/protection/required_pull_request_reviews" --jq .require_code_owner_review
 probe_row branch-push-restrictions "branch push restrictions"           capability ""         repo gh api "repos/${REPO_SLUG}/branches/main/protection/restrictions"

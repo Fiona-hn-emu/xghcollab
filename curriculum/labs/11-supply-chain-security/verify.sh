@@ -7,8 +7,22 @@ source "${SCRIPT_DIR}/../../scripts/env.sh" || exit 1
 
 api() { gh api "$@" 2>/dev/null; }
 
-# 1. Push protection is on
-push_prot="$(api "repos/${REPO_SLUG}" --jq '.security_and_analysis.secret_scanning_push_protection.status')"
+# 1. Push protection is on.
+#
+#    The API field .security_and_analysis.secret_scanning_push_protection.status
+#    answers "disabled" for a PUBLIC repository whose push protection is
+#    demonstrably on, so reading it measures the wrong thing — and no other
+#    read-only endpoint describes it either: the organization audit log is not
+#    available on a free plan, and the secret-scanning alerts endpoint answers
+#    404 with "Secret scanning is disabled on this repository" while push
+#    protection is still blocking the push.
+#
+#    So the check measures the control itself, the way the lab asks the
+#    learner to: it offers the server a fabricated credential and reads the
+#    answer. The check-push-protection.sh script does it, and it offers the
+#    credential as a blob rather than as a push, so the server rejects the
+#    content and nothing is written to the repository.
+push_prot="$(bash "${SCRIPT_DIR}/../../scripts/check-push-protection.sh" "${REPO_SLUG}" 2>&1)"
 check "secret-scanning push protection is enabled" "enabled" "$push_prot"
 
 # 2. The CodeQL workflow exists on main. There is no security.yml: the
