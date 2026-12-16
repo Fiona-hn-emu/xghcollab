@@ -2869,7 +2869,20 @@ Run them as the teammate without switching accounts:
 export GH_TOKEN="$(gh auth token --user "$TEACHME")"
 ```
 
-> **Two of the four need a little more than they say.**
+> **Three of the four need a little more than they say.**
+>
+> **(b) needs a pull request to exist.** A fresh environment has none, and
+> the attempt fails with *"no pull requests found"* — which is the CLI
+> reporting an empty argument, not the platform refusing the teammate. So
+> open one first, on the branch attempt (a) pushes:
+>
+> ```bash
+> gh pr create --repo "$REPO_SLUG" --base main --head lab/00-drill \
+>   --title "[Lab 00] least-privilege drill" --body "The drill branch."
+> ```
+>
+> Open it as **you**, not as the teammate: the drill is testing the
+> teammate's *merge*, not their pull request.
 >
 > **(b) needs a merge strategy.** `gh pr merge` prompts for one when it runs
 > interactively, and refuses without one when it does not:
