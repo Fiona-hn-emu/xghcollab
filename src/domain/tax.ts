@@ -15,5 +15,7 @@ export function taxRateBps(region: string): number {
 }
 
 export function taxCents(subtotalCents: number, region: string): number {
-  return Math.floor((subtotalCents * taxRateBps(region)) / 10_000);
+  // Round to the nearest cent: truncating under-collects tax on every order
+  // whose tax lands on a fraction of a cent.
+  return Math.round((subtotalCents * taxRateBps(region)) / 10_000);
 }
