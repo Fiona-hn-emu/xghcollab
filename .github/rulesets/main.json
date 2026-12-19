@@ -32,5 +32,12 @@
         "pattern": "^(feat|fix|refs|docs|test|chore|perf|ci)(\\(.+\\))?: .{1,72}$"
       }
     }
+  ],
+  "bypass_actors": [
+    {
+      "actor_id": 21202581,
+      "actor_type": "Team",
+      "bypass_mode": "pull_request"
+    }
   ]
 }
