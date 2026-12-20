@@ -24,6 +24,6 @@ describe('discount', () => {
 
   it('applies the bulk discount to a sampled order from the shipment', () => {
     const sampled = shipment[Math.floor(Math.random() * shipment.length)];
-    expect(discountCents(sampled.subtotalCents, 'BULK15')).toBe(30_000);
+    expect(discountCents(sampled!.subtotalCents, 'BULK15')).toBe(30_000);
   });
 });
