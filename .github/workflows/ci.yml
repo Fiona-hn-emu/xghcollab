@@ -24,8 +24,34 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
+    strategy:
+      # one leg failing should not cancel the other: a cancelled required check 
+      # is not a skipped one, and the gate would read it as cancelled
+      fail-fast: false 
+      matrix:
+        node: [24, 25]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The commitlint step needs the base of the pull request, and the
+          # secret scan wants the history rather than one commit.
+          # Practically you should seek a balance between perf and function
+          fetch-depth: 0
+
+      - name: Secret scan
+        # The gitleaks CLI, run as a container - not
+        # `gitleaks/gitleaks-action`, which now asks for a paid licence key
+        # on any organisation-owned repository ("License key is required").
+        # The CLI itself is free, and the image is pinned so the scan is
+        # reproducible.
+        #
+        # It runs before `pnpm install` on purpose: the scan reads the
+        # working tree, and after an install that tree contains
+        # node_modules, which is thousands of files of other people's code.
+        uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1
+        with:
+          args: dir --no-banner --redact --exit-code 1 .
+
       # No `with: version:` here. The action reads the version from the
       # packageManager field in package.json, and it throws "Multiple versions
       # of pnpm specified" when the two disagree - which would fail every
@@ -33,10 +59,55 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+
+      - name: Coverage
+        # The thresholds live in vitest.config.ts, so this step fails the
+        # build when coverage drops below them.
+        run: pnpm test:coverage
+
+      - name: Dependency audit
+        # The one advisory the seed plants on purpose is ignored in
+        # pnpm-workspace.yaml, in `auditConfig.ignoreCves` - a committed
+        # file, where a reviewer sees it in the diff, rather than a flag
+        # buried in this workflow. Every other advisory still fails this
+        # gate.
+        run: pnpm audit --audit-level=high
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### CI - Node ${{ matrix.node }}"
+            echo ""
+            if [ -f coverage/coverage-summary.json ]; then
+              echo "| Metric | Coverage |"
+              echo "| --- | --- |"
+              jq -r '.total | "| Lines | \(.lines.pct)% |", "| Statements | \(.statements.pct)% |", "| Branches | \(.branches.pct)% |", "| Functions | \(.functions.pct)% |"' coverage/coverage-summary.json
+            else
+              echo "No coverage report was produced."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Lint the commit messages
+        # A review event carries the same pull request, so the same range.
+        if: github.event_name != 'push'
+        run: >
+          pnpm exec commitlint
+          --from "$(git merge-base origin/main HEAD)"
+          --to "${{ github.event.pull_request.head.sha }}"
+          --verbose
+
+      - name: Lint the commit messages
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        run: >
+          pnpm exec commitlint
+          --from "${{ github.event.before }}"
+          --to "${{ github.sha }}"
+          --verbose
