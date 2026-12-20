@@ -31,12 +31,13 @@ jobs:
       matrix:
         node: [24, 25]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The commitlint step needs the base of the pull request, and the
           # secret scan wants the history rather than one commit.
           # Practically you should seek a balance between perf and function
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Secret scan
         # The gitleaks CLI, run as a container - not
@@ -56,8 +57,8 @@ jobs:
       # packageManager field in package.json, and it throws "Multiple versions
       # of pnpm specified" when the two disagree - which would fail every
       # push and every pull request before a single step ran.
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
