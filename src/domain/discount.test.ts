@@ -18,4 +18,12 @@ describe('discount', () => {
     expect(discountCents(50_000, 'WELCOME10')).toBe(5_000);
     expect(discountCents(200_000, 'BULK15')).toBe(30_000);
   });
+
+  // The orders in a bulk shipment: a large one and a small one.
+  const shipment = [{ subtotalCents: 200_000 }, { subtotalCents: 50_000 }];
+
+  it('applies the bulk discount to a sampled order from the shipment', () => {
+    const sampled = shipment[Math.floor(Math.random() * shipment.length)];
+    expect(discountCents(sampled.subtotalCents, 'BULK15')).toBe(30_000);
+  });
 });
