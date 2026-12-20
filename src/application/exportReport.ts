@@ -34,8 +34,7 @@ export function toCsv(orders: Order[]): string {
 // find it. That is the lesson Lab 06 is built on.
 export function exportOrderCsv(
   orders: Order[],
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  filter?: { placedFrom?: any; placedTo?: string },
+  filter?: { placedFrom?: string; placedTo?: string },
 ): string {
   const filtered =
     !filter || (!filter.placedFrom && !filter.placedTo)
