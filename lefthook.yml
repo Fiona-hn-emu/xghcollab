@@ -1,0 +1,28 @@
+# The checks CI runs, before the commit exists instead of after it reaches
+# the server.
+#
+# `pnpm exec lefthook install` writes these hook scripts into `.git/hooks/`,
+# so they run on every commit in this clone. The `prepare` script in
+# package.json runs it for you after `pnpm install`. `.git/hooks/` is not
+# tracked by git, so every developer installs their own copy.
+#
+# The checks are scoped to the STAGED files. A hook that fails on a file you
+# did not touch is a hook people disable, and a disabled hook is worse than no
+# hook: it looks like a gate and it is not one.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: format
+      glob: '*.{ts,tsx,js,json,md,yml,yaml}'
+      run: pnpm exec prettier --check {staged_files}
+
+    - name: lint
+      glob: '*.{ts,tsx}'
+      run: pnpm exec eslint --no-warn-ignored {staged_files}
+
+# The message has to survive the same rule CI enforces on the push. `{1}` is
+# the path to the message file git is holding open.
+commit-msg:
+  jobs:
+    - name: conventional commit
+      run: pnpm exec commitlint --edit {1}
