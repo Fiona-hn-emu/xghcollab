@@ -25,9 +25,9 @@ jobs:
     name: verify
     runs-on: ubuntu-latest
     strategy:
-      # one leg failing should not cancel the other: a cancelled required check 
+      # one leg failing should not cancel the other: a cancelled required check
       # is not a skipped one, and the gate would read it as cancelled
-      fail-fast: false 
+      fail-fast: false
       matrix:
         node: [24, 25]
     steps:
