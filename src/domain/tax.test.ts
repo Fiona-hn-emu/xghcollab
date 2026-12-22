@@ -15,4 +15,9 @@ describe('tax', () => {
     expect(taxCents(10_000, 'US-CA')).toBe(725);
     expect(taxCents(999, 'US-CA')).toBe(72);
   });
+
+  it('rounds a half-cent tax up to the nearest cent', () => {
+    // 1_000 cents at US-CA (7.25%) is exactly 72.5 cents of tax.
+    expect(taxCents(1_000, 'US-CA')).toBe(73);
+  });
 });
