@@ -1,6 +1,6 @@
 # First week
 
-The guide you would hand the next joiner of `lemonheadhs-emu/xghcollab`,
+The guide you would hand the next joiner of `Fiona-hn-emu/xghcollab`,
 written by someone who had just been through it.
 
 ## How to get access
@@ -14,11 +14,11 @@ given a personal exception. The three teams are:
 | Team            | Who is in it         | What it may do                           |
 | --------------- | -------------------- | ---------------------------------------- |
 | `team-core`     | you and the teammate | `push` on the lab repository `xghcollab` |
-| `team-platform` | you                  | `push` on the lab repository `xghcollab` |
+| `team-platform` | you and the teammate | `push` on the lab repository `xghcollab` |
 | `team-web`      | the teammate         | `triage` on `web-app`, and nothing else  |
 
 To be added to a team, ask the organization's owner. The answer is a team
-membership, and it is recorded — `gh api "orgs/lemonheadhs-emu/teams/team-core/memberships/<you>"`
+membership, and it is recorded — `gh api "orgs/Fiona-hn-emu/teams/team-core/memberships/<you>"`
 answers with the state, so "did that land?" is a question with an answer
 rather than a question for a person.
 
@@ -32,7 +32,7 @@ tomorrow, `team-core` keeps its `push` on the lab repository and the next
 person joins it — no repository is touched, no invitation is revoked, and no
 `git` history is rewritten. Permissions outlive the people who hold them.
 
-**A team is auditable.** `gh api "orgs/lemonheadhs-emu/teams/team-core/repos"`
+**A team is auditable.** `gh api "orgs/Fiona-hn-emu/teams/team-core/repos"`
 lists every repository the team can touch and exactly what it may do with
 each one. That is the whole access review, in one command.
 
@@ -44,14 +44,14 @@ cannot push to it, and that is `team-web`.
 
 ## Which repositories exist, and who owns each
 
-All four are public, and all four belong to the organization `lemonheadhs-emu`.
+All four are public, and all four belong to the organization `Fiona-hn-emu`.
 
 | Repository                     | What it is                                                   | Who owns it                  |
 | ------------------------------ | ------------------------------------------------------------ | ---------------------------- |
-| `lemonheadhs-emu/xghcollab`    | The lab repository. This one. Everything below happens here. | `team-core`, `team-platform` |
-| `lemonheadhs-emu/web-app`      | A client repository. Empty on purpose.                       | `team-web` (triage)          |
-| `lemonheadhs-emu/platform-api` | A **fork** of `web-app`. Empty on purpose.                   | —                            |
-| `lemonheadhs-emu/shared-lib`   | A shared library. Empty on purpose.                          | —                            |
+| `Fiona-hn-emu/xghcollab`    | The lab repository. This one. Everything below happens here. | `team-core`, `team-platform` |
+| `Fiona-hn-emu/web-app`      | A client repository. Empty on purpose.                       | `team-web` (triage)          |
+| `Fiona-hn-emu/platform-api` | A **fork** of `web-app`. Empty on purpose.                   | —                            |
+| `Fiona-hn-emu/shared-lib`   | A shared library. Empty on purpose.                          | —                            |
 
 `platform-api` is a fork rather than a fresh repository, and it has to be: a
 pull request whose head lives in another repository is only possible when that
@@ -63,7 +63,7 @@ The three siblings start empty on purpose. You will build them.
 ## What the permissions actually let you do
 
 This is the least-privilege drill, run against this organization as
-`lemonheadhs-mate` — the teammate account — with its own token and without
+`Fiona-hn-mate` — the teammate account — with its own token and without
 switching accounts. Two of the four attempts were allowed and two were not.
 
 | #   | Attempt                             | Result                                                                |
