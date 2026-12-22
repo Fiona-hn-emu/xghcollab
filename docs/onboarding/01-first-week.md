@@ -46,8 +46,8 @@ cannot push to it, and that is `team-web`.
 
 All four are public, and all four belong to the organization `Fiona-hn-emu`.
 
-| Repository                     | What it is                                                   | Who owns it                  |
-| ------------------------------ | ------------------------------------------------------------ | ---------------------------- |
+| Repository                  | What it is                                                   | Who owns it                  |
+| --------------------------- | ------------------------------------------------------------ | ---------------------------- |
 | `Fiona-hn-emu/xghcollab`    | The lab repository. This one. Everything below happens here. | `team-core`, `team-platform` |
 | `Fiona-hn-emu/web-app`      | A client repository. Empty on purpose.                       | `team-web` (triage)          |
 | `Fiona-hn-emu/platform-api` | A **fork** of `web-app`. Empty on purpose.                   | —                            |
