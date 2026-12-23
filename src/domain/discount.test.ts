@@ -20,8 +20,10 @@ describe('discount', () => {
   });
 
   // The orders in a bulk shipment: a large one and a small one.
-  it('applies the bulk discount to a sampled order from the shipment', () => {
-    const sampled = Math.random() < 0.5 ? { subtotalCents: 200_000 } : { subtotalCents: 50_000 };
-    expect(discountCents(sampled.subtotalCents, 'BULK15')).toBe(30_000);
+  it('applies the bulk discount only to orders that meet the minimum', () => {
+    const shipment = [{ subtotalCents: 200_000 }, { subtotalCents: 50_000 }];
+    expect(shipment.map((order) => discountCents(order.subtotalCents, 'BULK15'))).toEqual([
+      30_000, 0,
+    ]);
   });
 });

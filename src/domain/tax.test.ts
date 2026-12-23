@@ -20,8 +20,4 @@ describe('tax', () => {
     // 1_000 cents at US-CA (7.25%) is exactly 72.5 cents of tax.
     expect(taxCents(1_000, 'US-CA')).toBe(73);
   });
-
-  it('deliberately fails to demonstrate the red gate', () => {
-    expect(taxCents(1_000, 'US-CA')).toBe(72);
-  });
 });
