@@ -28,14 +28,9 @@ export function toCsv(orders: Order[]): string {
   return [COLUMNS, ...rows].join('\n');
 }
 
-// Deliberate. A loose type in a public signature is the kind of thing that
-// hides a real bug for a year. The disable comment below silences ESLint -
-// and the scanners do not honour eslint disable comments, so they still
-// find it. That is the lesson Lab 06 is built on.
 export function exportOrderCsv(
   orders: Order[],
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  filter?: { placedFrom?: any; placedTo?: string },
+  filter?: { placedFrom?: string; placedTo?: string },
 ): string {
   if (!filter || (!filter.placedFrom && !filter.placedTo)) {
     return toCsv(orders);
