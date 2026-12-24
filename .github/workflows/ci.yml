@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+  pull_request_review:
+    types: [submitted, dismissed]
   push:
     branches: [main]
 
@@ -98,3 +100,45 @@ jobs:
             echo "- Event: \`${GITHUB_EVENT_NAME}\`"
             echo "- Commit: \`${GITHUB_SHA}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  codeowner-approval:
+    name: codeowner-approval
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The gate and CODEOWNERS come from the base branch, not the PR.
+          ref: ${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
+      - name: Check that an owner who is not the author approved
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ORG_TOKEN: ${{ secrets.ORG_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ORG: ${{ github.repository_owner }}
+          REPO: ${{ github.repository }}
+        run: bash curriculum/scripts/check-codeowners.sh
+
+  branch-name:
+    name: branch-name
+    if: github.event_name != 'push' && github.event.pull_request.head.ref != github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check the head branch name
+        env:
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          branch="${PR_HEAD_REF:-}"
+          if printf '%s' "$branch" | grep -Eq '^(feat|fix|docs|chore|hotfix|lab)/[a-z0-9-]+$|^dependabot/.+'; then
+            echo "Branch name OK: ${branch}"
+          else
+            echo "::error::Branch name '${branch}' does not match (feat|fix|docs|chore|hotfix|lab)/<slug> or dependabot/..."
+            exit 1
+          fi
