@@ -15,6 +15,9 @@ export function priceSubtotal(lines: PriceableLine[]): number {
   return lines.reduce((sum, line) => sum + line.quantity * line.unitPriceCents, 0);
 }
 
+/**
+ * Prices an order: subtotal, discount, tax on the discounted subtotal, and total.
+ */
 export function priceOrder(
   lines: PriceableLine[],
   region: string,
