@@ -128,6 +128,27 @@ fetch "merged pull requests" \
   '[.[][] | select(.merged_at != null) | select(.merged_at >= $since) | {number, title, author: .user.login, base: (.base.ref // "-"), merged_at, merged_by: (.merged_by.login // "-")}]' \
   --arg since "$SINCE_ISO"
 
+# 1a. The list endpoint returns merged_by as null; read each pull request to
+# learn who merged it. That is the field which attributes a bypass to the
+# account that performed the merge.
+enriched_prs='[]'
+for pr in $(printf '%s' "$merged_prs" | jq_lines -r '.[].number'); do
+  merged_by='-'
+  merged_by_id='null'
+  if pr_detail="$(gh api "repos/${REPO_SLUG}/pulls/${pr}" 2>/dev/null)" && [ -n "$pr_detail" ]; then
+    merged_by="$(printf '%s' "$pr_detail" | jq -r '.merged_by.login // "-"')"
+    merged_by_id="$(printf '%s' "$pr_detail" | jq -c '.merged_by.id // null')"
+  else
+    printf 'audit-trail.sh: could not read pull request #%s\n' "$pr" >&2
+    FAILED_SECTIONS=$((FAILED_SECTIONS + 1))
+    FAILED_NAMES="${FAILED_NAMES} pull(#${pr})"
+  fi
+  enriched_prs="$(printf '%s' "$enriched_prs" | jq --argjson pr "$pr" --argjson base "$merged_prs" \
+    --arg login "$merged_by" --argjson id "$merged_by_id" \
+    '. + [$base[] | select(.number == $pr) | . + {merged_by: $login, merged_by_id: $id}]')"
+done
+merged_prs="$enriched_prs"
+
 # 1b. Path filtering: keep the pull requests that touched a file under the
 # path prefix. The files API is per pull request, so this is one call each -
 # and it is the call that answers "which pull requests touched src/domain/".
@@ -183,9 +204,109 @@ fetch "rulesets" \
   "repos/${REPO_SLUG}/rulesets?per_page=100" rulesets \
   '[.[][] | {id, name, target, enforcement, refs: ([.conditions.ref_name.include[]?] | join(","))}]'
 
-# 7. Rule bypass candidates: merges that carry no approving review.
+# 6b. Ruleset definitions, so a bypass can be attributed to the rule that was
+# actually skipped instead of merely to "some rule". The list endpoint above
+# does not include rules or bypass actors.
+ruleset_details='[]'
+for rs_id in $(printf '%s' "$rulesets" | jq_lines -r '.[].id'); do
+  rs_detail=''
+  if ! rs_detail="$(gh api "repos/${REPO_SLUG}/rulesets/${rs_id}" 2>/dev/null)" || [ -z "$rs_detail" ]; then
+    printf 'audit-trail.sh: could not read ruleset #%s\n' "$rs_id" >&2
+    FAILED_SECTIONS=$((FAILED_SECTIONS + 1))
+    FAILED_NAMES="${FAILED_NAMES} ruleset(#${rs_id})"
+    continue
+  fi
+  ruleset_details="$(printf '%s' "$ruleset_details" | jq --argjson detail "$rs_detail" \
+    '. + [$detail | {id, name, target, enforcement, created_at, conditions, bypass_actors, rules}]')"
+done
+
+# 6c. Classic branch protection (optional: absent or unreadable protection is
+# not an audit failure, but when present its approval rules are attributed).
+classic_protection='null'
+if classic_raw="$(gh api "repos/${REPO_SLUG}/branches/${DEFAULT_BRANCH}/protection" 2>/dev/null)"; then
+  classic_protection="$(printf '%s' "$classic_raw" | jq \
+    '{required_pull_request_reviews: (.required_pull_request_reviews // null)}' 2>/dev/null)" || classic_protection='null'
+fi
+
+# 7. Rule bypass candidates: merges that carry no approving review. Each
+# candidate is attributed to the specific rule(s) the merge skipped: the
+# matching active ruleset's pull_request approval rule and, when present, the
+# classic branch protection approval rules. A ruleset created after the merge
+# is not attributed to it (it was not in force yet). A bypass actor on the
+# ruleset is listed as well, and matched against the account that merged.
 bypasses="$(printf '%s' "$merged_prs" | jq --argjson reviews "$reviews" \
-  '[.[] | . as $pr | {number: $pr.number, title: $pr.title, base: $pr.base, merged_at: $pr.merged_at, merged_by: $pr.merged_by, approving_reviews: ([$reviews[] | select(.pull_request == $pr.number and .state == "APPROVED")] | length)} | select(.approving_reviews == 0)]')"
+  '[.[] | . as $pr | {number: $pr.number, title: $pr.title, base: $pr.base, merged_at: $pr.merged_at, merged_by: $pr.merged_by, merged_by_id: ($pr.merged_by_id // null), approving_reviews: ([$reviews[] | select(.pull_request == $pr.number and .state == "APPROVED")] | length)} | select(.approving_reviews == 0)]')"
+
+bypasses="$(printf '%s' "$bypasses" | jq \
+  --argjson ruleset_details "$ruleset_details" \
+  --argjson classic "$classic_protection" \
+  --arg default_branch "$DEFAULT_BRANCH" '
+  def to_epoch:
+    sub("\\.[0-9]+"; "")
+    | if endswith("Z") then strptime("%Y-%m-%dT%H:%M:%SZ") else strptime("%Y-%m-%dT%H:%M:%S%z") end
+    | mktime;
+
+  def in_force($rs; $merged_at):
+    (($rs.created_at // null) == null)
+    or ((try ($merged_at | to_epoch) catch null) == null)
+    or ((try ($rs.created_at | to_epoch) catch null) == null)
+    or (($merged_at | to_epoch) >= ($rs.created_at | to_epoch));
+
+  def ref_matches($rs; $base; $default; $merged_at):
+    ($rs.enforcement == "active")
+    and in_force($rs; $merged_at)
+    and (($rs.conditions.ref_name.include // []) | any(
+      . == "~ALL"
+      or (. == "~DEFAULT_BRANCH" and $base == $default)
+      or . == ("refs/heads/" + $base)
+    ))
+    and (((($rs.conditions.ref_name.exclude // []) | any(
+      (. == "~DEFAULT_BRANCH" and $base == $default)
+      or . == ("refs/heads/" + $base)
+    ))) | not);
+
+  def format_actor($a):
+    "\($a.actor_type // "?") \($a.actor_id // "?") (\($a.bypass_mode // "-"))";
+
+  map(. as $pr | ($pr.approving_reviews) as $actual |
+    ([ $ruleset_details[] | select(ref_matches(. ; $pr.base; $default_branch; $pr.merged_at)) ]) as $applicable |
+    . + {
+      bypassed_rules: ([
+        $applicable[]
+        | . as $rs
+        | $rs.rules[]?
+        | select(.type == "pull_request")
+        | .parameters as $p
+        | ($p.required_approving_review_count // 0) as $required
+        | if $actual < $required then
+            "\($rs.name): pull_request rule (required_approving_review_count=\($required), approving_reviews=\($actual))"
+          else empty end
+      ] + (
+        if (($classic.required_pull_request_reviews // null) == null) or (($applicable | length) == 0) then []
+        else
+          ([ ($classic.required_pull_request_reviews.required_approving_review_count // 0) as $required
+             | if $actual < $required then
+                 "classic branch protection: required_approving_review_count (required \($required), approving_reviews=\($actual))"
+               else empty end ]
+           + [ if ($classic.required_pull_request_reviews.require_code_owner_reviews == true and $actual == 0) then
+                 "classic branch protection: require_code_owner_reviews (no approving review)"
+               else empty end ])
+        end
+      ) | unique),
+      bypass_actors: ([
+        $applicable[]
+        | .name as $name
+        | (.bypass_actors // [])[]
+        | "\($name): \(format_actor(.))"
+      ] | unique),
+      bypass_actor_matches_merger: (
+        ($pr.merged_by_id != null)
+        and ([ $applicable[]
+               | (.bypass_actors // [])[]
+               | select(.actor_type == "User" and .actor_id == $pr.merged_by_id)
+             ] | length > 0)
+      )
+    })')"
 
 if [ "$FORMAT" = "text" ]; then
   echo "=== Merged pull requests ==="
@@ -261,6 +382,19 @@ if [ "$FORMAT" = "text" ]; then
       | while IFS=$'\t' read -r num title merged merged_by approvals; do
           printf '%-6s %-52s %-22s %-16s %s approving review(s)\n' "$num" "${title:0:52}" "$merged" "$merged_by" "$approvals"
         done
+  fi
+
+  echo
+  echo "=== Rule attribution ==="
+  echo "(which rule(s) the bypass candidates skipped, and the ruleset bypass actors)"
+  if [ "$(printf '%s' "$bypasses" | jq 'length')" -eq 0 ]; then
+    echo "(none in the last ${SINCE})"
+  else
+    printf '%s' "$bypasses" | jq_lines -r '.[] |
+      "PR #\(.number) \(.title) (merged by \(.merged_by))",
+      (if (.bypassed_rules | length) == 0 then "  - (no active rule was in force when this PR was merged)" else (.bypassed_rules[] | "  - " + .) end),
+      (if (.bypass_actors | length) == 0 then "  bypass actors: (none on the matching ruleset)" else (.bypass_actors[] | "  bypass actor: " + .) end),
+      (if .bypass_actor_matches_merger then "  merge account matches the ruleset bypass actor: yes" else "  merge account matches the ruleset bypass actor: no" end)'
   fi
 fi
 
