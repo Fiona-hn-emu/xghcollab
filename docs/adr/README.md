@@ -32,8 +32,9 @@ What else was on the table, and why it was not chosen.
 
 ## Index
 
-| ADR                                             | Title                            | Status   | Date       |
-| ----------------------------------------------- | -------------------------------- | -------- | ---------- |
-| [ADR-0001](ADR-0001-export-status-transport.md) | Export status transport: polling | Accepted | 2026-12-22 |
+| ADR                                             | Title                                  | Status   | Date       |
+| ----------------------------------------------- | -------------------------------------- | -------- | ---------- |
+| [ADR-0001](ADR-0001-export-status-transport.md) | Export status transport: polling       | Accepted | 2026-12-22 |
+| [ADR-0002](ADR-0002-release-governance.md)      | Release governance and the audit trail | Accepted | 2026-12-25 |
 
 <!-- produced-by: Lab 00 — setup -->
