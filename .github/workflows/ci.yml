@@ -48,6 +48,26 @@ jobs:
         with:
           args: dir --no-banner --redact --exit-code 1 .
 
+      - name: Dependency scan
+        # osv-scanner resolves the lockfile against the OSV database and
+        # exits non-zero on a known vulnerable dependency. It runs before
+        # pnpm install for the same reason as gitleaks: node_modules is not
+        # part of the repository.
+        uses: docker://ghcr.io/google/osv-scanner:v2.2.3
+        with:
+          args: scan source -r ./
+
+      - name: Static analysis
+        # Semgrep runs the team-owned rules in .semgrep. The image has no
+        # ENTRYPOINT (only a CMD of "semgrep --help"), so GitHub's docker://
+        # action would otherwise try to execute the first arg as a command;
+        # entrypoint must be the named binary on PATH. --error makes a
+        # finding fail the step.
+        uses: docker://semgrep/semgrep:1.189.0
+        with:
+          entrypoint: semgrep
+          args: scan --config .semgrep --error --quiet
+
       # No `with: version:` here. The action reads the version from the
       # packageManager field in package.json, and it throws "Multiple versions
       # of pnpm specified" when the two disagree - which would fail every

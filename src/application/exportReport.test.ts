@@ -18,6 +18,16 @@ const datedOrder = (id: string, placedAt: string): Order => ({
 
 const HEADER = 'order_id,customer_id,region,placed_at,sku,quantity,unit_price_cents';
 
+// Read the emitted data row. With noUncheckedIndexedAccess the second line is
+// string | undefined, so say what we mean instead of asserting it away.
+const dataRow = (csv: string): string => {
+  const row = csv.split('\n')[1];
+  if (row === undefined) throw new Error('the export emitted no row');
+  return row;
+};
+
+const FORMULA = "=cmd|'/c calc'!A1";
+
 // The order ids in a report, in the order they were emitted. The first column
 // is the order id and the first row is the header.
 const idsIn = (csv: string): string[] =>
@@ -119,5 +129,37 @@ describe('exportOrderCsv', () => {
       placedFrom: '2027-01-01T00:00:00.000Z',
     });
     expect(csv).toBe(HEADER);
+  });
+});
+
+describe('CSV injection', () => {
+  it('neutralises a formula-leading customer id in toCsv', () => {
+    const row = dataRow(toCsv([order(FORMULA)]));
+    expect(row.split(',')[1]).toBe("'=cmd|'/c calc'!A1");
+  });
+
+  it('neutralises a formula-leading customer id in exportOrderCsv', () => {
+    const row = dataRow(exportOrderCsv([order(FORMULA)]));
+    expect(row.split(',')[1]).toBe("'=cmd|'/c calc'!A1");
+  });
+
+  it('neutralises every formula-leading prefix', () => {
+    const payloads = ['=1+1', '+1+1', '-1+1', '@SUM(A1)', '\t=1+1', '\r=1+1'];
+    for (const payload of payloads) {
+      for (const emit of [toCsv, exportOrderCsv]) {
+        const row = dataRow(emit([order(payload)]));
+        expect(row.split(',')[1]).toBe(`'${payload}`);
+      }
+    }
+  });
+
+  it('quotes a customer id containing a comma', () => {
+    const row = dataRow(toCsv([order('Acme, Inc.')]));
+    expect(row).toContain('"Acme, Inc."');
+  });
+
+  it('escapes double quotes in a quoted cell', () => {
+    const row = dataRow(toCsv([order('Acme "The Best", Inc.')]));
+    expect(row).toContain('"Acme ""The Best"", Inc."');
   });
 });
