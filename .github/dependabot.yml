@@ -4,11 +4,23 @@ updates:
     directory: /
     schedule:
       interval: weekly
+      day: monday
+      time: '05:00'
+      timezone: Etc/UTC
     open-pull-requests-limit: 5
-    # The runtime dependency is deliberately not grouped - see below.
-    # (Runtime dependencies get their own pull request.)
+    # Dependabot's default commit message ("Bump x from a to b") is not a
+    # Conventional Commit, so the commitlint step in CI would reject it.
+    # "chore" plus the ecosystem scope gives: chore(deps): Bump ...
+    commit-message:
+      prefix: chore
+      include: scope
     groups:
+      # Development tooling moves together: one pull request for minor and
+      # patch bumps keeps the noise down without hiding the runtime dependency.
       dev-dependencies:
         dependency-type: development
         patterns: ['*']
         update-types: ['minor', 'patch']
+    # Runtime dependencies are deliberately not grouped. minimist is a runtime
+    # dependency, so its version update arrives as its own pull request rather
+    # than being swallowed by the dev-dependencies group above (Lab 11).
